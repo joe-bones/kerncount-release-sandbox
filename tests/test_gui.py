@@ -296,10 +296,10 @@ def test_paths_are_confined_to_the_project(srv):
 
 
 def test_static_files_and_javascript_syntax(srv):
-    for f in ("app.js", "results.js", "intensity.js", "plan.js", "app.css"):
+    for f in ("app.js", "results.js", "intensity.js", "plan.js", "update.js", "app.css"):
         assert srv.call(f"/static/{f}", token=False)[0] == 200, f
     page = (WEB / "index.html").read_text()
-    for f in ("app.js", "results.js", "intensity.js", "plan.js"):
+    for f in ("app.js", "results.js", "intensity.js", "plan.js", "update.js"):
         assert f"/static/{f}" in page
     node = shutil.which("node")
     if node:
