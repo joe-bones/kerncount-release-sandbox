@@ -28,7 +28,7 @@ matplotlib.use("Agg")
 import numpy as np
 import pandas as pd
 
-from . import acceptance, analysis, design, fileio, manifest, modelplots, models
+from . import acceptance, analysis, design, fileio, manifest, modelplots, models, provenance
 from . import duplicates as duplicates_mod
 from . import metrics as metrics_mod
 
@@ -42,6 +42,8 @@ Layout
   results.xlsx               everything below in one readable workbook
   stats_long.csv             every test result in one long table (filterable)
   manifest.json              list of every plot and table with a one-line description (used by the browser app)
+  provenance.json            how this generation was made: kerncount version, every library version and the
+                             effective settings (each a default of this version or the project's own value)
   acceptance.csv             per-n acceptance criteria (pass / fail)
   <n>/<treatment>/           per-field values and plot for one treatment in one n
   <n>/                       one experiment: summary, Prism table, stats, plots per metric
@@ -68,7 +70,10 @@ Across n, each n is one biological replicate.
   the vehicle equivalence test, leave-one-n-out and the effect in every n.
 Absolute values (nuclei per field, % of nuclei, intensity) and relative values (ratio / % of each control,
 percentage-point differences for fractions) are both given.
-{extra_notes}"""
+{extra_notes}
+Software and settings
+{provenance_text}
+"""
 
 PRIMARY_TEXT = {
     "mixed": "hierarchical (mixed) model - wells in n, a separate n-to-n variance per treatment class (default: one "
@@ -417,7 +422,7 @@ def _raw_scale(model_status: dict, m: str) -> bool:
     return any(v.get("raw_scale") for k, v in model_status.items() if k == m or k.endswith("/" + m))
 
 
-GENERATION_FILES = {"README.txt", "generation.json", "manifest.json"}
+GENERATION_FILES = {"README.txt", "generation.json", "manifest.json", provenance.FILE}
 
 
 def _known_files(folder: Path) -> set[str] | None:
@@ -433,6 +438,8 @@ def _known_files(folder: Path) -> set[str] | None:
 
 def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, metrics: dict | None,
                 settings: dict, design_table: pd.DataFrame | None, duplicates: pd.DataFrame | None) -> Path:
+    prov = provenance.write(out, project, settings)  # spec D6: first, so it records the run as it starts
+    prov_lines = provenance.about_lines(prov)
     a = settings["analysis"]
     reg = metrics_mod.normalise(metrics)
     extra_cols = [m.column for k, m in reg.items() if k != "count"]
@@ -661,7 +668,7 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
                              f"{'has' if len(clean) == 1 else 'have'} a {ref} that is neither missing nor a duplicate"
                              + (f" - {models.NEEDS_2N} for a trustworthy test" if len(clean) < 2 else ""))
     _excel(out, gen, t, used_cols, a, cfg_all, reg, metrics_live, all_summ, all_stats, per_n_summ, per_n_stats,
-           results, acc, acc_sum, model_status, out / "all_n", notes, duplicates)
+           results, acc, acc_sum, model_status, out / "all_n", notes, duplicates, prov_lines)
 
     src = "fully automatic (auto_count)" if gen["source"] == "auto" else \
         f"previous generation + manual values from column {gen['source']} of counts.csv ({gen['changes']} cells)"
@@ -670,7 +677,8 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
         name=gen["name"], source_text=src, built=f"{datetime.now():%Y-%m-%d %H:%M}", primary_test=cfg_all.primary_test,
         primary_text=PRIMARY_TEXT[cfg_all.primary_test], unit_text=UNIT_TEXT[unit],
         line_text=(" (one sub-folder per cell line: " + ", ".join(b[1].name for b in blocks) + ")") if len(blocks) > 1 else "",
-        extra_notes=("\nNotes\n" + "\n".join(f"  - {x}" for x in notes) + "\n") if notes else ""), encoding="utf-8")
+        extra_notes=("\nNotes\n" + "\n".join(f"  - {x}" for x in notes) + "\n") if notes else "",
+        provenance_text="\n".join(f"  {x}" for x in prov_lines)), encoding="utf-8")
     (out / "generation.json").write_text(json.dumps(dict(name=gen["name"], source=gen["source"], fingerprint=gen["fingerprint"],
                                                          changes=gen["changes"], built=datetime.now().isoformat(timespec="seconds"),
                                                          **({"inputs": gen["inputs"]} if gen.get("inputs") else {}),
@@ -712,7 +720,7 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
 
 
 def _excel(out, gen, t, used_cols, a, cfg, reg, metrics_live, all_summ, all_stats, per_n_summ, per_n_stats, results,
-           acc, acc_sum, model_status, ad, notes=(), duplicates=None):
+           acc, acc_sum, model_status, ad, notes=(), duplicates=None, provenance_lines=()):
     def base_metric(k):
         return k.split("/", 1)[1] if "/" in k else k
 
@@ -752,6 +760,7 @@ def _excel(out, gen, t, used_cols, a, cfg, reg, metrics_live, all_summ, all_stat
                       " (report only)" if fails else ""))
         for nt in notes:
             lines.append(f"NOTE: {nt}")
+        lines += list(provenance_lines)
         pd.DataFrame({"": lines}).to_excel(xw, sheet_name="About", index=False, header=False)
         t[used_cols].to_excel(xw, sheet_name="Counts used", index=False)
 

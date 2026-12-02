@@ -519,7 +519,7 @@ def test_manifest_lists_every_file_with_new_outputs(tmp_path):
     man = json.loads((out / "manifest.json").read_text())
     listed = {f["path"] for f in man["files"]}
     on_disk = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.suffix in (".png", ".csv", ".xlsx")}
-    assert on_disk == listed
+    assert on_disk | {"provenance.json"} == listed  # spec D6: provenance.json is listed too
     for f in man["files"]:
         assert f["level"] in manifest.LEVELS and f["kind"] in manifest.KINDS and f["description"]
         assert "cell_line" in f

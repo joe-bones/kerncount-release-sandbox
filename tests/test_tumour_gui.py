@@ -202,6 +202,10 @@ def test_a_rebuild_with_a_changed_plan_shows_the_lock_change_in_the_report(tmp_p
     assert "volume is exploratory after all" in report
     about = pd.read_excel(tmp_path / "results.xlsx", "About", header=None)[0].astype(str).tolist()
     assert any("lock history" in x for x in about)
+    # spec D6: provenance for tumour runs (the project folder holds the tumour outputs), versions in report + About
+    prov = json.loads((tmp_path / "provenance.json").read_text())
+    assert prov["settings"]["tumour.sensitivity_permutations"]["value"] == 99
+    assert any(prov["software"]["kerncount"] in x for x in about) and prov["software"]["kerncount"] in report
     assert lock_log.status(tmp_path, h2)["locked"]
 
 
