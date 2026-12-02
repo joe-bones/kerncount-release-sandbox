@@ -35,6 +35,8 @@ type verCfg struct {
 	GUI      []string `json:"gui"`      // one behaviour per start (the last one repeats)
 	Finalize []string `json:"finalize"` // "ok" | "fail" | "noready" per install (the last one repeats)
 	Stardist *bool    `json:"stardist"` // written into READY.json
+	// "import tensorflow, stardist" fails in this version (the launcher's probe after a first install / repair)
+	NoStardist bool `json:"no_stardist"`
 }
 
 type stubCfg struct {
@@ -140,7 +142,14 @@ func stubPython(cfg stubCfg, c call, venv string, args []string) int {
 	if vc == nil {
 		vc = &verCfg{}
 	}
-	if len(args) >= 2 && args[0] == "-P" && args[1] == "-c" {
+	if len(args) >= 3 && args[0] == "-P" && args[1] == "-c" {
+		if strings.Contains(args[2], "stardist") {
+			if vc.NoStardist {
+				fmt.Fprintln(os.Stderr, "ImportError: DLL load failed while importing _pywrap_tensorflow_internal")
+				return 1
+			}
+			return 0
+		}
 		fmt.Println(cfg.Platform)
 		return 0
 	}
@@ -236,7 +245,8 @@ func stubGUI(cfg stubCfg, vc *verCfg, v string, args []string) int {
 		if !exists(p.VersionDir(ver)) { // "prepare" it, as the GUI would: venv + READY.json
 			copyFile(self, pythonIn(p.VersionDir(ver)))
 			os.Chmod(pythonIn(p.VersionDir(ver)), 0o755)
-			b, _ := json.Marshal(map[string]any{"schema": readySchema, "version": ver})
+			b, _ := json.Marshal(map[string]any{"schema": readySchema, "version": ver, "files_checked": 1,
+				"selftest": map[string]any{"classical_count": 12, "stardist": nil}})
 			os.WriteFile(filepath.Join(p.VersionDir(ver), "READY.json"), b, 0o644)
 		}
 		if _, err := p.updateState(func(s *State) { s.Pending = ver }); err != nil {
@@ -378,7 +388,8 @@ func (h *harness) installFake(v string, ready bool) {
 	}
 	os.Chmod(pythonIn(dir), 0o755)
 	if ready {
-		b, _ := json.Marshal(map[string]any{"schema": readySchema, "version": v, "selftest": map[string]any{"stardist": true}})
+		b, _ := json.Marshal(map[string]any{"schema": readySchema, "version": v, "files_checked": 1,
+			"selftest": map[string]any{"classical_count": 12, "stardist": true}})
 		os.WriteFile(filepath.Join(dir, "READY.json"), b, 0o644)
 	}
 }

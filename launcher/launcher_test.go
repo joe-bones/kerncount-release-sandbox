@@ -40,7 +40,7 @@ func TestFirstInstallThenStart(t *testing.T) {
 	var seq []string
 	for _, c := range h.calls() {
 		if c.Tool == "uv" {
-			seq = append(seq, strings.TrimSuffix(c.Args[0]+" "+c.Args[1], " --python"))
+			seq = append(seq, strings.TrimSuffix(c.Args[0]+" "+c.Args[1], " --managed-python"))
 		} else {
 			seq = append(seq, c.Args[2])
 		}
@@ -48,8 +48,9 @@ func TestFirstInstallThenStart(t *testing.T) {
 	eqList(t, "sequence", seq, []string{"python install", "venv", "pip sync", "pip install",
 		"kerncount.update.finalize", "kerncount.cli"})
 	cs := h.calls()
-	eqList(t, "python install", cs[0].Args, []string{"python", "install", "3.12.8"})
-	eqList(t, "venv", cs[1].Args, []string{"venv", "--python", "3.12.8", h.P.VersionDir("0.5.0")})
+	// --managed-python on both steps (contract amendment; the GUI's prepare does the same)
+	eqList(t, "python install", cs[0].Args, []string{"python", "install", "--managed-python", "3.12.8"})
+	eqList(t, "venv", cs[1].Args, []string{"venv", "--managed-python", "--python", "3.12.8", h.P.VersionDir("0.5.0")})
 	if !has(cs[2].Args, "--require-hashes") || has(cs[2].Args, "--refresh") ||
 		!strings.HasSuffix(cs[2].Args[len(cs[2].Args)-1], "lock-macos-arm64.txt") {
 		t.Fatalf("pip sync args %v", cs[2].Args)
@@ -397,7 +398,8 @@ func TestRepairDownloadsMissingFilesFromRelease(t *testing.T) {
 	if !strings.Contains(h.out.String(), "TEST UPDATE SOURCE") {
 		t.Fatal("KERNCOUNT_UPDATE_URL used without the visible notice")
 	}
-	eq(t, "python from the release", h.uvCalls("python", "install")[0].Args[2], "3.12.8")
+	pi := h.uvCalls("python", "install")[0].Args
+	eq(t, "python from the release", pi[len(pi)-1], "3.12.8")
 }
 
 func TestRepairRejectsTamperedDownload(t *testing.T) {
