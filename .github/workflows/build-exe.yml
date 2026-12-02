@@ -1,8 +1,8 @@
 name: Build kerncount launchers
+# Run by hand, or called by release.yml for a tagged release (which attaches the launchers to the release).
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+  workflow_call:
 jobs:
   build:
     runs-on: macos-latest   # for codesign/ditto on the Mac app

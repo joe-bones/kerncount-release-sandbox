@@ -1,0 +1,181 @@
+name: Release
+# Publishes a GitHub release for a pushed tag vX.Y.Z (or vX.Y.Z-rcN as a pre-release, which releases/latest skips).
+# Assets: wheel + sdist, locks/lock-*.txt, latest.json, SHA256SUMS, kerncount.exe, kerncount-mac.zip.
+# See docs/releasing.md and ADR 0005. Nothing here runs on branches or pull requests.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.8"
+  # exact Python every release environment is built with; goes into latest.json ("python")
+  PYTHON_VERSION: "3.12.16"
+
+jobs:
+  check:
+    name: Check versions, changelog, locks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      regression: ${{ steps.meta.outputs.regression }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Tag == pyproject version == __version__, CHANGELOG section with results impact
+        run: uv run --no-project --python 3.12 python scripts/release_manifest.py check --tag "$GITHUB_REF_NAME"
+      - name: Locks up to date with pyproject.toml
+        run: sh scripts/lock.sh --check
+      - id: meta
+        env:
+          HAS_REGRESSION_TOKEN: ${{ secrets.REGRESSION_TOKEN != '' }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"; version="${version%%-*}"
+          case "$tag" in *-rc*) prerelease=true ;; *) prerelease=false ;; esac
+          {
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "regression=$HAS_REGRESSION_TOKEN"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build wheel and sdist
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv build
+      - name: Wheel has the expected name
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: test -f "dist/kerncount-$VERSION-py3-none-any.whl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke install (${{ matrix.platform }})
+    needs: [check, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            python: .smoke/Scripts/python.exe
+            sysplatform: win-amd64
+          - os: macos-14
+            platform: macos-arm64
+            python: .smoke/bin/python
+            sysplatform: arm64
+          - os: macos-15-intel
+            platform: macos-x86_64
+            python: .smoke/bin/python
+            sysplatform: x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PY: ${{ matrix.python }}
+      PLATFORM: ${{ matrix.platform }}
+      SYSPLATFORM: ${{ matrix.sysplatform }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+      - name: Environment as the updater builds it (spec Contracts, install sequence)
+        run: |
+          uv python install "$PYTHON_VERSION"
+          uv venv --python "$PYTHON_VERSION" .smoke
+          "$PY" -c "import sysconfig, sys; p = sysconfig.get_platform(); print(p); sys.exit(0 if p.endswith(sys.argv[1]) else 1)" "$SYSPLATFORM"
+          uv pip sync --python "$PY" --require-hashes "locks/lock-$PLATFORM.txt"
+          uv pip install --python "$PY" --no-deps "dist/kerncount-$VERSION-py3-none-any.whl"
+      - name: Import smoke test
+        run: |
+          "$PY" -P -c "import kerncount, numpy, scipy, pandas, statsmodels, skimage; assert kerncount.__version__ == '$VERSION', kerncount.__version__"
+          "$PY" -P -c "import tensorflow, stardist; print('tensorflow', tensorflow.__version__, 'stardist', stardist.__version__)"
+      - name: Fast test suite against the installed wheel
+        run: |
+          uv pip install --python "$PY" pytest
+          "$PY" -m pytest -q tests
+
+  regression:
+    # Issue 04 fills this in: run the private regression dataset (D7/D8) and compare with the previous release's
+    # reference outputs. Skipped while the REGRESSION_TOKEN secret is not configured.
+    name: Regression run
+    needs: [check, build]
+    if: needs.check.outputs.regression == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "regression job not implemented yet (issue 04)"
+
+  launchers:
+    name: Launchers
+    needs: check
+    uses: ./.github/workflows/build-exe.yml
+
+  publish:
+    name: Publish release
+    needs: [check, build, smoke, regression, launchers]
+    if: >-
+      !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' &&
+      needs.smoke.result == 'success' && needs.launchers.result == 'success' &&
+      (needs.regression.result == 'success' || needs.regression.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: release/
+      - uses: actions/download-artifact@v4
+        with:
+          name: kerncount-launchers
+          path: release/
+      - name: Collect assets, write latest.json and SHA256SUMS
+        run: |
+          cp locks/lock-windows-x86_64.txt locks/lock-macos-arm64.txt locks/lock-macos-x86_64.txt release/
+          ls -l release/
+          uv run --no-project --python 3.12 python scripts/release_manifest.py build \
+            --tag "$GITHUB_REF_NAME" --python "$PYTHON_VERSION" --assets release --notes "$RUNNER_TEMP/notes.md"
+          cat release/SHA256SUMS
+      - name: Create the release (draft until every asset is uploaded)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          if [ "$PRERELEASE" = "true" ]; then flags="--prerelease"; fi
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag $flags \
+            --title "kerncount $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$GITHUB_REF_NAME" --draft=false
