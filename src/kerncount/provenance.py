@@ -82,9 +82,9 @@ def stardist_weights_sha256(dirs: list[Path] | None = None) -> str | None:
     """SHA-256 over every file (relative path + content, sorted) of the saved StarDist model folder that a run would
     load (segment._stardist_model order); None when no saved weights are present."""
     if dirs is None:
-        from .segment import MODEL_DIR, STARDIST_MODEL, USER_MODEL_DIR
+        from .segment import STARDIST_MODEL, model_dirs
 
-        dirs = [MODEL_DIR / STARDIST_MODEL, USER_MODEL_DIR / STARDIST_MODEL]
+        dirs = [d / STARDIST_MODEL for d in model_dirs()]
     for d in dirs:
         d = Path(d)
         if not (d / "config.json").is_file():

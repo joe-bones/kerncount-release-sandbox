@@ -14,7 +14,16 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
 MODEL_DIR = Path(__file__).parent / "models"  # weights shipped with (or saved next to) the package
 # per-user cache for downloaded weights when the package folder is read-only (installed system-wide, an app bundle)
-USER_MODEL_DIR = Path(os.environ.get("KERNCOUNT_MODELS") or Path.home() / ".kerncount" / "models")
+USER_MODEL_DIR = Path.home() / ".kerncount" / "models"
+MODELS_ENV = "KERNCOUNT_MODELS"  # the launcher sets <home>/models: shared by every installed version
+
+
+def model_dirs() -> list[Path]:
+    """Where StarDist weights are looked for and saved, in order: KERNCOUNT_MODELS when set (the launcher's
+    <home>/models, shared across versions, so an update doesn't download the weights again), then the package's own
+    models/ folder, then ~/.kerncount/models."""
+    env = os.environ.get(MODELS_ENV)
+    return ([Path(env)] if env else []) + [MODEL_DIR, USER_MODEL_DIR]
 STARDIST_MODEL = "2D_versatile_fluo"
 
 
@@ -30,9 +39,8 @@ def _writable(d: Path) -> bool:
 
 
 def model_cache_dir() -> Path | None:
-    """Where downloaded StarDist weights are kept: the package's models/ folder when it is writable, else
-    ~/.kerncount/models (KERNCOUNT_MODELS overrides). None when neither is writable."""
-    return next((d for d in (MODEL_DIR, USER_MODEL_DIR) if _writable(d)), None)
+    """Where downloaded StarDist weights are kept: the first writable of model_dirs(). None when none is."""
+    return next((d for d in model_dirs() if _writable(d)), None)
 
 
 @dataclass
@@ -81,7 +89,7 @@ def _stardist_model():
     writable of the two folders so later runs work offline."""
     global _MODEL
     if _MODEL is None:
-        for base in (MODEL_DIR, USER_MODEL_DIR):
+        for base in model_dirs():
             if (base / STARDIST_MODEL / "config.json").exists():
                 from stardist.models import StarDist2D
 

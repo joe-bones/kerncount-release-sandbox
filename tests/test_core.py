@@ -380,6 +380,7 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
     pkg.chmod(0o500)  # installed read-only
     monkeypatch.setattr(segment, "MODEL_DIR", pkg)
     monkeypatch.setattr(segment, "USER_MODEL_DIR", user)
+    monkeypatch.delenv("KERNCOUNT_MODELS", raising=False)
     try:
         assert segment.model_cache_dir() == user
         dl = tmp_path / "keras_cache" / "2D_versatile_fluo"
@@ -408,6 +409,44 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
         assert loaded[-1] == str(user)
     finally:
         pkg.chmod(0o700)
+
+
+def test_stardist_weights_prefer_the_launchers_shared_folder(tmp_path, monkeypatch):
+    """KERNCOUNT_MODELS (the launcher's <home>/models, shared by every installed version) comes before the package's
+    own models/ folder, for loading and for saving, so an update never downloads the weights again."""
+    import sys
+    import types
+
+    from kerncount import provenance, segment
+
+    pkg, user, shared = tmp_path / "pkg_models", tmp_path / "home_models", tmp_path / "kc_home" / "models"
+    monkeypatch.setattr(segment, "MODEL_DIR", pkg)
+    monkeypatch.setattr(segment, "USER_MODEL_DIR", user)
+    monkeypatch.delenv("KERNCOUNT_MODELS", raising=False)
+    assert segment.model_dirs() == [pkg, user] and segment.model_cache_dir() == pkg
+    monkeypatch.setenv("KERNCOUNT_MODELS", str(shared))
+    assert segment.model_dirs() == [shared, pkg, user]
+    assert segment.model_cache_dir() == shared  # writable package folder or not
+    for base in (pkg, shared):  # weights in both: the shared copy wins
+        (base / "2D_versatile_fluo").mkdir(parents=True)
+        (base / "2D_versatile_fluo" / "config.json").write_text(f'{{"from": "{base.name}"}}')
+    loaded = []
+
+    class Fake:
+        def __init__(self, config=None, name=None, basedir=None):
+            loaded.append(basedir)
+
+    mod = types.ModuleType("stardist.models")
+    mod.StarDist2D = Fake
+    monkeypatch.setitem(sys.modules, "stardist", types.ModuleType("stardist"))
+    monkeypatch.setitem(sys.modules, "stardist.models", mod)
+    monkeypatch.setattr(segment, "_MODEL", None)
+    segment._stardist_model()
+    assert loaded == [str(shared)]
+    # provenance hashes the weights a run loads (the shared copy)
+    assert provenance.stardist_weights_sha256() == provenance.stardist_weights_sha256(
+        [shared / "2D_versatile_fluo"])
+    assert provenance.stardist_weights_sha256() != provenance.stardist_weights_sha256([pkg / "2D_versatile_fluo"])
 
 
 def test_concurrent_lock_writes_do_not_lose_updates(tmp_path):
