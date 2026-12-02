@@ -9,6 +9,10 @@
         locks found in release/, then release/SHA256SUMS over every file in release/ (latest.json included), and the
         release notes (the CHANGELOG section body) to notes.md.
 
+    python scripts/release_manifest.py sums --assets release/
+        after the launchers (built from that latest.json) were added: re-checks every file listed in
+        release/latest.json against its SHA-256, then rewrites release/SHA256SUMS over every file in release/.
+
 `latest.json` is consumed by the GUI's update check; its shape is fixed by the spec's Contracts section.
 """
 from __future__ import annotations
@@ -238,6 +242,23 @@ def sha256sums(assets: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def verify_assets(assets: Path) -> list[str]:
+    """Problems with assets/latest.json: every file it lists must be present with that SHA-256."""
+    try:
+        manifest = json.loads((assets / "latest.json").read_text(encoding="utf-8"))
+        files = manifest["files"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return [f"latest.json unreadable: {e}"]
+    problems = []
+    for key, f in files.items():
+        path = assets / _plain_name(f["name"])
+        if not path.is_file():
+            problems.append(f"{key}: {f['name']} missing")
+        elif sha256_file(path) != f["sha256"]:
+            problems.append(f"{key}: {f['name']} does not match latest.json")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -251,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--published", help="YYYY-MM-DD (default: the CHANGELOG date, else today UTC)")
     b.add_argument("--min-launcher", type=int, default=MIN_LAUNCHER)
     b.add_argument("--changelog", type=Path, default=ROOT / "CHANGELOG.md")
+    s = sub.add_parser("sums", help="re-check latest.json against the assets, rewrite SHA256SUMS over every file")
+    s.add_argument("--assets", required=True, type=Path)
     args = ap.parse_args(argv)
 
     try:
@@ -261,6 +284,15 @@ def main(argv: list[str] | None = None) -> int:
             if not problems:
                 print(f"{args.tag}: versions and CHANGELOG.md OK")
             return 1 if problems else 0
+        if args.cmd == "sums":
+            problems = verify_assets(args.assets)
+            for p in problems:
+                print(f"::error::{p}")
+            if problems:
+                return 1
+            (args.assets / "SHA256SUMS").write_text(sha256sums(args.assets), encoding="utf-8")
+            print(f"latest.json matches its assets; wrote {args.assets / 'SHA256SUMS'}")
+            return 0
         sections = parse_changelog(args.changelog.read_text(encoding="utf-8"))
         manifest = build_manifest(args.tag, sections, args.assets, args.python, args.published, args.min_launcher)
         (args.assets / "latest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n",

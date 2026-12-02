@@ -30,8 +30,11 @@ since 0.5.0 (newest first), the release notes, `min_launcher`, the exact Python 
    one bullet per affected experiment type / readout. Format rules are at the top of `CHANGELOG.md`. Check locally:
    `python scripts/release_manifest.py check --tag vX.Y.Z`.
 4. **Release candidate (recommended).** `git tag vX.Y.Z-rc1 && git push origin vX.Y.Z-rc1`. CI publishes a
-   **pre-release**, which `releases/latest` (and so the update check) ignores. Dry-run the updater against it with
-   `KERNCOUNT_UPDATE_URL=https://github.com/joe-bones/kerncount/releases/download/vX.Y.Z-rc1`.
+   **pre-release**, which `releases/latest` (and so the update check) ignores. `KERNCOUNT_UPDATE_URL` replaces
+   `https://github.com/joe-bones/kerncount/releases` (same layout, in the GUI and the launcher), so to dry-run the
+   updater against the RC, mirror it locally: its assets into `mirror/download/vX.Y.Z-rc1/`, its `latest.json`
+   also into `mirror/latest/download/`, then `python -m http.server -d mirror -b 127.0.0.1 8000` and start
+   kerncount with `KERNCOUNT_UPDATE_URL=http://127.0.0.1:8000` (plain http is accepted on loopback only).
 5. **Release.** Merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 What CI does for a tag `v*`:
@@ -39,13 +42,18 @@ What CI does for a tag `v*`:
 1. **check**: tag == `pyproject.toml` version == `__version__`; the changelog section exists, is dated and has a
    valid `Results impact:` line; earlier sections since 0.5.0 are complete (they form the history); locks fresh.
 2. **build**: `uv build` (wheel + sdist).
-3. **smoke** on `windows-latest`, `macos-14` (Apple silicon) and `macos-15-intel` (Intel): `uv venv` with the exact
-   Python, `uv pip sync --require-hashes` the platform lock, the wheel with `--no-deps`, the import smoke test
+3. **smoke** on `windows-latest`, `macos-14` (Apple silicon) and `macos-15-intel` (Intel): `uv venv
+   --managed-python` with the exact Python, `uv pip sync --require-hashes` the platform lock, the wheel with `--no-deps`, the import smoke test
    (including TensorFlow and StarDist) and the fast pytest suite against the installed wheel.
 4. **regression**: the private regression dataset against the previous release's reference outputs (issue 04).
    Skipped while the `REGRESSION_TOKEN` secret is not set.
-5. **launchers**: `build-exe.yml` (also runnable by hand from the Actions tab).
-6. **publish**: `latest.json` + `SHA256SUMS`, then `gh release create` as a draft with every asset, then publish
+5. **manifest**: `latest.json` from the built wheel + committed locks (`release_manifest.py build`), uploaded with
+   them as the `release-assets` artifact.
+6. **launchers**: `build-exe.yml` with that artifact (`KERNCOUNT_RELEASE_DIR=release`), so the launchers embed the
+   very wheel, locks and `latest.json` that are published (also runnable by hand from the Actions tab: development
+   bundle).
+7. **publish**: re-checks `latest.json` against the assets and writes `SHA256SUMS` over everything
+   (`release_manifest.py sums`), then `gh release create` as a draft with every asset, then publish
    (`--prerelease` for `-rc` tags). Release notes = the changelog section.
 
 A failed step publishes nothing. Fix the cause, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d

@@ -296,3 +296,31 @@ def test_cli_check(monkeypatch, tmp_path, capsys):
     assert rm.main(["check", "--tag", "v0.6.0-rc1"]) == 0
     assert rm.main(["check", "--tag", "v0.6.0"]) == 1
     assert "::error::" in capsys.readouterr().out
+
+
+def test_cli_sums_after_launchers_added(assets, tmp_path, capsys):
+    """release.yml: latest.json first, launchers built from it, then SHA256SUMS again over everything."""
+    log = tmp_path / "CHANGELOG.md"
+    log.write_text(CHANGELOG)
+    assert rm.main(["build", "--tag", "v0.6.0", "--python", "3.12.16", "--assets", str(assets),
+                    "--changelog", str(log)]) == 0
+    (assets / "kerncount.exe").write_bytes(b"exe")
+    (assets / "kerncount-mac.zip").write_bytes(b"zip")
+    assert rm.main(["sums", "--assets", str(assets)]) == 0
+    names = [ln.split("  ", 1)[1] for ln in (assets / "SHA256SUMS").read_text().splitlines()]
+    assert "kerncount.exe" in names and "kerncount-mac.zip" in names and "latest.json" in names
+    (assets / "kerncount-0.6.0-py3-none-any.whl").write_bytes(b"swapped")
+    assert rm.main(["sums", "--assets", str(assets)]) == 1
+    assert "does not match latest.json" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("tag", ["v0.6.0", "v0.6.0-rc2"])
+def test_manifest_is_accepted_by_the_updater(assets, tag):
+    """What CI writes is what the GUI (and, via tests/fixtures/update-contract, the Go launcher) accepts."""
+    sys.path.insert(0, str(REPO / "src"))
+    from kerncount.update import release
+
+    m = rm.build_manifest(tag, rm.parse_changelog(CHANGELOG), assets, "3.12.16", published="2027-01-05")
+    r = release.parse_release(json.dumps(m))
+    assert r.tag == tag and r.version == "0.6.0"
+    assert release.asset_url(r, r.wheel.name).endswith(f"/download/{tag}/kerncount-0.6.0-py3-none-any.whl")
