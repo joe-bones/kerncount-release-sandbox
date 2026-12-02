@@ -1,0 +1,4 @@
+# release bundle written by build.sh (embedded into the launcher)
+bundle/*
+!bundle/README.txt
+app.zip
