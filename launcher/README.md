@@ -67,6 +67,8 @@ The launcher is a thin supervisor; see ADR 0005 and `.scratch/auto-update/spec.m
 | `legacy.go`, `fsutil.go` | v0.4.x clean-up; rename-then-delete with retries (Windows file locks) |
 
 Tests: `cd launcher && go test ./...` (a fake `uv` and fake `python` stand in; nothing touches your real
-kerncount folder). `KERNCOUNT_HOME=/some/dir` points a real launcher at a throw-away folder (versions in
+kerncount folder). `contract_test.go` runs the cases in `tests/fixtures/update-contract/`, which pytest runs against
+the GUI side too (`tests/test_update_contract.py`): URLs, versions, file names, `latest.json`, `READY.json`,
+`state.json`, `update.log` lines, lock paths, platform keys. `KERNCOUNT_HOME=/some/dir` points a real launcher at a throw-away folder (versions in
 `<dir>/versions`, v0.4.x looked for in `<dir>/env`); `KERNCOUNT_UPDATE_URL` replaces
 `https://github.com/joe-bones/kerncount/releases` for repairs (test builds only; a banner says so).
