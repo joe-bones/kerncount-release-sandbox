@@ -71,6 +71,7 @@ var (
 	plainNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$`)
 	pythonRE    = regexp.MustCompile(`^3\.[0-9]{1,3}(\.[0-9]{1,3})?$`)
 	sha256RE    = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	tagRE       = regexp.MustCompile(`^v([0-9.]+)(-rc[0-9]{1,4})?$`)
 )
 
 // plainName: safe as a local file name and a URL segment on every OS (= kerncount.update.release.is_plain_name).
@@ -102,7 +103,8 @@ func parseRelease(b []byte) (*Release, error) {
 	}
 	// the same checks as kerncount.update.release.parse_release for everything the launcher uses
 	// (tests/fixtures/update-contract/release.json)
-	if r.Tag != "v"+r.Version {
+	// the git tag: v<version>, or v<version>-rcN for a release candidate (its assets live under that tag)
+	if m := tagRE.FindStringSubmatch(r.Tag); m == nil || m[1] != r.Version {
 		return nil, fmt.Errorf("latest.json tag %q does not match version %s", r.Tag, r.Version)
 	}
 	if !pythonRE.MatchString(r.Python) {

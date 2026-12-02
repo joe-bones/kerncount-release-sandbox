@@ -113,8 +113,8 @@ def parse_release(data) -> Release:
     v = data.get("version")
     if not is_valid(v):
         raise ReleaseError(f"version {v!r} is not X.Y.Z")
-    tag = data.get("tag")
-    if tag != f"v{v}":
+    tag = data.get("tag")  # the git tag: v<version>, or v<version>-rcN for a release candidate (assets live there)
+    if not isinstance(tag, str) or not re.fullmatch(rf"v{re.escape(v)}(-rc[0-9]{{1,4}})?", tag):
         raise ReleaseError(f"tag {tag!r} does not match version {v}")
     ml = data.get("min_launcher")
     if not isinstance(ml, int) or isinstance(ml, bool) or ml < 0:
