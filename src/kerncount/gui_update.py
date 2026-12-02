@@ -16,7 +16,6 @@ Everything here is standard library (plus ``kerncount.update``), so the GUI stil
 """
 from __future__ import annotations
 
-import csv
 import json
 import os
 import re
@@ -24,6 +23,7 @@ import threading
 import tomllib
 from pathlib import Path
 
+from .tumour import lock_log
 from .update import check as check_mod
 from .update import log as ulog
 from .update import net, paths, release
@@ -38,9 +38,7 @@ RELEASES_API = f"https://api.github.com/repos/{net.REPO}/releases?per_page=100" 
 RELEASE_PAGE = f"https://github.com/{net.REPO}/releases/latest"
 REEVALUATE = 3600.0  # the hourly loop only reaches the network when the cached check is older than 24 h
 MAX_LINES = 2000
-TUMOUR = "tumour_volume"  # = gui_tumour.TYPE
-RESULTS_FILE, LOCK_LOG = "stats_long.csv", "lock_log.csv"  # = tumour.lock_log.STATS / LOG
-_LOCK_NOTE = re.compile(r"\block ([0-9a-f]{12})\b")
+TUMOUR = "tumour_volume"  # = gui_tumour.TYPE (experiment type with a locked analysis plan)
 
 # config keys (per-user GUI config, next to the workspace)
 CFG_CHECK, CFG_PREPARE = "update_check", "update_prepare"
@@ -77,19 +75,11 @@ def rolled_back_env() -> str | None:
 # ---------------------------------------------------------------- D5 gate 1: projects with locked results
 
 def _results_lock(prj: Path) -> str:
-    """The plan lock the tumour results were built with ("" = no results); = tumour.lock_log.results_lock."""
-    p = prj / RESULTS_FILE
-    if not p.is_file():
-        return ""
+    """The plan lock the tumour results were built with ("" = no results, or unreadable)."""
     try:
-        with p.open(encoding="utf-8-sig", newline="") as fh:
-            for row in csv.DictReader(fh):
-                m = _LOCK_NOTE.search(row.get("note") or "")
-                if m:
-                    return m.group(1)
-    except (OSError, ValueError, csv.Error):
+        return lock_log.results_lock(prj)
+    except (OSError, ValueError, UnicodeDecodeError):
         return ""
-    return ""
 
 
 def _etype(prj: Path) -> str:
@@ -118,7 +108,7 @@ def locked_projects(analysis: Path | None, target: str) -> list[dict]:
         if built == target:
             continue
         out.append(dict(name=prj.name, built_with=built or "unknown", plan_lock=lock,
-                        lock_log=(prj / LOCK_LOG).is_file()))
+                        lock_log=(prj / lock_log.LOG).is_file()))
     return out
 
 

@@ -528,3 +528,35 @@ def test_update_endpoints_over_http(env):
         assert s.call("/api/update/nonsense", body={})[0] == 400
     finally:
         s.close()
+
+
+NODE_MD = r"""
+const vm = require("vm"), fs = require("fs");
+const ctx = { esc: s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";"), S: {}, console };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\n;this.mdToHtml = mdToHtml;", ctx);
+process.stdout.write(JSON.stringify(JSON.parse(process.argv[3]).map(x => ctx.mdToHtml(x))));
+"""
+
+
+def test_release_notes_markdown_has_no_html_passthrough(tmp_path):
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    script = tmp_path / "md.js"
+    script.write_text(NODE_MD)
+    notes = ["## What's new\n- **faster** `run`\n- see [docs](https://example.org/a)\n\nPlain text.",
+             "<script>x()</script>\n<img src=x onerror=y>",
+             "[bad](javascript:alert(1)) [ok](https://x.org/\"onmouseover=\"y)",
+             "```\n<b>code</b>\n```"]
+    r = subprocess.run([node, str(script), str(Path(gui.__file__).with_name("web") / "update.js"), json.dumps(notes)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    md, evil, links, code = json.loads(r.stdout)
+    assert "<h5>What&#39;s new</h5>" in md and "<li><b>faster</b> <code>run</code></li>" in md and "<p>Plain text.</p>" in md
+    assert 'href="https://example.org/a"' in md and 'rel="noopener noreferrer"' in md
+    assert "<script" not in evil and "<img" not in evil and "&#60;script&#62;" in evil
+    assert "href=\"javascript" not in links and "<a " in links and '"onmouseover' not in links
+    assert "<pre" in code and "&#60;b&#62;code" in code

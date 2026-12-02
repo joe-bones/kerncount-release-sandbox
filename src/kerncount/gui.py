@@ -1557,7 +1557,12 @@ def stop_server(state: State, exit_code: int | None = None) -> None:
         state.exit_code = exit_code
     if state.busy():
         state.job.proc.terminate()
-    threading.Thread(target=lambda: (state.updater.stop(), state.httpd.shutdown()), daemon=True).start()
+
+    def stop():
+        state.updater.stop()
+        time.sleep(0.3)  # let the answer to this request reach the page before the process ends
+        state.httpd.shutdown()
+    threading.Thread(target=stop, daemon=True).start()
 
 
 def _warm_up():
