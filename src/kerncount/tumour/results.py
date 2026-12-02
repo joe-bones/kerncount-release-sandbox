@@ -111,9 +111,11 @@ def _prism(table: pd.DataFrame, facs: list[Factor], values: pd.Series) -> pd.Dat
 
 def analyse(project_dir: Path, table: pd.DataFrame, settings: dict) -> list[str]:
     """Run the pre-registered statistics on every declared readout; write all outputs; return report lines."""
+    from .. import provenance
     from ..manifest import write_stats_long
 
     out = Path(project_dir)
+    prov = provenance.write(out, out, settings)  # spec D6: versions + effective settings, before any output
     facs = factors(settings)
     focus = normalise_by(settings, facs)
     h, spec = lock(settings)
@@ -181,6 +183,7 @@ def analyse(project_dir: Path, table: pd.DataFrame, settings: dict) -> list[str]
     write_stats_long(out, stats_rows)
     lines = _about(settings, h, spec, fams, notes, table, facs, blocks_seen[0] if blocks_seen else None)
     lines += lock_log.report_lines(out)
+    lines += provenance.about_lines(prov)
     _excel(out, lines, tum, stats_rows, all_means, fams)
     report = _report(out, lines, all_res)
     _sensitivity_outputs(out, report, all_sens, n_perm, seed)

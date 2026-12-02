@@ -527,6 +527,11 @@ def test_end_to_end_interleaved_project(ki_project):
     assert (g1 / "all_n" / "layers_Ki67_concordance.csv").exists()
     man = json.loads((g1 / "manifest.json").read_text())
     assert any(f["kind"] == "layers" for f in man["files"]) and "Ki67" in man["layers"]
+    # spec D6: provenance in every generation (intensity experiment), listed in the manifest
+    prov = json.loads((g1 / "provenance.json").read_text())
+    assert any(f["path"] == "provenance.json" for f in man["files"])
+    assert prov["settings"]["channels.files"] == {"value": "interleaved", "source": "project", "default": "single"}
+    assert prov["settings"]["experiment.cell_line"]["value"] == "LN229" and "numpy" in prov["libraries"]
     assert json.loads((g1 / "generation.json").read_text())["inputs"]["intensity_fingerprint"]
 
 

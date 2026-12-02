@@ -310,6 +310,13 @@ def test_manifest_and_stats_long_contract(tmp_path):
         assert sheet in xl
     assert (out / "all_n" / "count_forest_vs_LyoVec.png").exists()
     assert (out / "all_n" / "count_prism_pct_of_Control.csv").exists()  # existing outputs kept
+    # spec D6: provenance in every generation (cell count), listed in the manifest, shown in About and README
+    prov = json.loads((out / "provenance.json").read_text())
+    assert "provenance.json" in listed and prov["settings"]["analysis.reference"]["source"] == "project"
+    assert prov["settings"]["project.date_order"]["source"] == "default"
+    about = pd.read_excel(out / "results.xlsx", "About", header=None)[0].astype(str).tolist()
+    assert any(prov["software"]["kerncount"] in x for x in about) and any("analysis.reference" in x for x in about)
+    assert prov["software"]["kerncount"] in (out / "README.txt").read_text()
 
 
 @pytest.mark.slow
@@ -338,6 +345,13 @@ def test_generation_enforced_acceptance_excludes_n(tmp_path):
     out = generations.build(tmp_path, dict(name="g1", table=tab, source="auto", changes=0, fingerprint="x"), img, {}, s)
     man = json.loads((out / "manifest.json").read_text())
     assert man["acceptance"]["excluded"] == ["n3"]
+    # spec D6: provenance in every generation (cell count), listed in the manifest, shown in About and README
+    prov = json.loads((out / "provenance.json").read_text())
+    assert any(f["path"] == "provenance.json" for f in man["files"])
+    assert prov["settings"]["acceptance.enforce"] == {"value": True, "source": "project", "default": False}
+    about = pd.read_excel(out / "results.xlsx", "About", header=None)[0].astype(str).tolist()
+    assert any(prov["software"]["kerncount"] in x for x in about) and any("acceptance.enforce" in x for x in about)
+    assert "acceptance.enforce = true" in (out / "README.txt").read_text()
     assert "n3" not in set(pd.read_csv(out / "all_n" / "count_per_n_ratios.csv")["n"])
 
 
