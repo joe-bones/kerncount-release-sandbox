@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import tifffile
 
-from . import classify, design, discover, generations, imageio, master, overlay, segment
+from . import classify, design, discover, generations, imageio, master, overlay, segment, version_gate
 from . import settings as settings_mod
 
 MEASURE_VERSION = 2  # bump when per-object measurements change, so cached results are recomputed
@@ -294,10 +294,15 @@ def build_generations(prj: Project, df: pd.DataFrame, table: pd.DataFrame, rebui
         meta = folder / "generation.json"
         forced = "all" in rebuild or g["name"] in rebuild
         g["inputs"] = inputs
+        cmd = f"kerncount run \"{prj.path}\" --rebuild {g['name']}"
+        # spec §6.3: a generation built by another kerncount version -> warning (never a block: no locked plan)
+        vc = version_gate.check(folder, prj.settings, prj.path) if meta.exists() else None
+        if vc is not None:
+            log(f"  {'WARNING' if vc.blocks else 'note'}: {g['name']}: {vc.summary()}. " + " ".join(vc.lines()))
+            g["version_change"] = vc.summary()
         if folder.exists() and not forced:
             old = json.loads(meta.read_text()) if meta.exists() else {}
             changed = describe_input_changes(old.get("inputs"), inputs)
-            cmd = f"kerncount run \"{prj.path}\" --rebuild {g['name']}"
             if old.get("fingerprint") != g["fingerprint"]:
                 log(f"  WARNING: {g['name']} already exists but counts.csv now gives different values for it "
                     f"(automatic counts or {g['source']} changed). It was NOT overwritten."
@@ -309,7 +314,8 @@ def build_generations(prj: Project, df: pd.DataFrame, table: pd.DataFrame, rebui
                     f"design inputs; it is left as it is. To refresh it with the current results: {cmd}")
                 continue
             if not changed:
-                log(f"  {g['name']}: up to date")
+                log(f"  {g['name']}: up to date" + (f" (built with kerncount {vc.results or 'of unknown version'}; "
+                                                     f"to rebuild it with {vc.running}: {cmd})" if vc else ""))
                 continue
             # same counts, but intensity results (cut-off lock, positivity / flat-field settings) or the design /
             # metadata changed: nothing manual lives in the generation, so it is rebuilt (docs/statistics.md)
