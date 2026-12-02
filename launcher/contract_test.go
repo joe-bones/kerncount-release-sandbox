@@ -373,3 +373,31 @@ func TestFirstInstallNoWarningWhenStardistImports(t *testing.T) {
 		t.Fatalf("probe not logged:\n%s", h.logText())
 	}
 }
+
+func TestContractPlatformKey(t *testing.T) {
+	var c struct{ Cases [][3]*string }
+	loadContract(t, "platforms.json", &c)
+	for _, tc := range c.Cases {
+		want := ""
+		if tc[2] != nil {
+			want = *tc[2]
+		}
+		eq(t, *tc[0]+"/"+*tc[1], platformKey(*tc[0], *tc[1]), want)
+	}
+}
+
+// A version's Python never sees the user's PYTHONPATH / PYTHONHOME / VIRTUAL_ENV (as in the GUI's prepare).
+func TestPythonEnvIsClean(t *testing.T) {
+	t.Setenv("PYTHONPATH", "/somewhere/else")
+	t.Setenv("PYTHONHOME", "/x")
+	t.Setenv("VIRTUAL_ENV", "/v")
+	env := strings.Join(pyEnv(map[string]string{"A": "1"}), "\n")
+	for _, k := range []string{"PYTHONPATH=", "PYTHONHOME=", "VIRTUAL_ENV="} {
+		if strings.Contains(env, k) {
+			t.Fatalf("%s leaked", k)
+		}
+	}
+	if !strings.Contains(env, "PYTHONIOENCODING=utf-8") || !strings.Contains(env, "A=1") {
+		t.Fatal("missing keys")
+	}
+}

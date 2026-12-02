@@ -17,11 +17,22 @@ var installLockTimeout = 2 * time.Hour
 
 // uvEnv: the environment for every uv call (contract).
 func (l *Launcher) uvEnv() []string {
-	return withEnv(os.Environ(), map[string]string{
+	return pyEnv(map[string]string{
 		"UV_SYSTEM_CERTS":       "1", // OS trust store: university TLS-inspecting proxies
 		"UV_NATIVE_TLS":         "1", // the same for uv < 0.11 (deprecated name)
 		"UV_PYTHON_INSTALL_DIR": l.P.PythonInstallDir(),
 	})
+}
+
+// pyEnv: this process's environment for a version folder's Python (or uv working on one), plus set. A version must
+// run its own code: PYTHONPATH / PYTHONHOME / VIRTUAL_ENV from the user's shell are removed (as the GUI's
+// kerncount.update.prepare.uv_env does), and output is UTF-8.
+func pyEnv(set map[string]string) []string {
+	all := map[string]string{"PYTHONPATH": "", "PYTHONHOME": "", "VIRTUAL_ENV": "", "PYTHONIOENCODING": "utf-8"}
+	for k, v := range set {
+		all[k] = v
+	}
+	return withEnv(os.Environ(), all)
 }
 
 // withEnv: env with the given keys replaced (case-insensitively on Windows); "" removes a key.
@@ -63,20 +74,51 @@ func (l *Launcher) runUV(args ...string) error {
 
 // lockKey: which lock a version folder needs, from its own interpreter (spec section 7: never guessed).
 func lockKey(py string) (string, error) {
-	out, err := exec.Command(py, "-P", "-c", "import sysconfig; print(sysconfig.get_platform())").Output()
+	cmd := exec.Command(py, "-P", "-c", "import sysconfig, platform; print(sysconfig.get_platform()); print(platform.machine())")
+	cmd.Env = pyEnv(nil)
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("the new Python does not run: %w", err)
 	}
-	plat := strings.TrimSpace(string(out))
-	switch {
-	case plat == "win-amd64":
-		return "lock-windows-x86_64", nil
-	case strings.HasPrefix(plat, "macosx-") && strings.HasSuffix(plat, "-arm64"):
-		return "lock-macos-arm64", nil
-	case strings.HasPrefix(plat, "macosx-") && strings.HasSuffix(plat, "-x86_64"):
-		return "lock-macos-x86_64", nil
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	plat, machine := strings.TrimSpace(lines[0]), ""
+	if len(lines) > 1 {
+		machine = strings.TrimSpace(lines[1])
+	}
+	switch key := platformKey(plat, machine); key {
+	case "windows-x86_64", "macos-arm64", "macos-x86_64":
+		return "lock-" + key, nil
 	}
 	return "", fmt.Errorf("kerncount has no dependency lock for platform %q", plat)
+}
+
+// platformKey: the lock key for sysconfig.get_platform() (+ platform.machine() for universal2 builds), the same
+// mapping as kerncount.update.release.platform_key and READY.json's "platform"
+// (tests/fixtures/update-contract/platforms.json). "" = unknown.
+func platformKey(plat, machine string) string {
+	p := strings.ToLower(plat)
+	switch {
+	case p == "win-amd64":
+		return "windows-x86_64"
+	case p == "win-arm64":
+		return "windows-arm64"
+	case strings.HasPrefix(p, "macosx-"):
+		arch := p[strings.LastIndex(p, "-")+1:]
+		switch arch {
+		case "universal2", "universal", "intel", "fat":
+			arch = strings.ToLower(machine)
+		}
+		switch arch {
+		case "arm64", "aarch64":
+			return "macos-arm64"
+		case "x86_64", "amd64":
+			return "macos-x86_64"
+		}
+		return ""
+	case strings.HasPrefix(p, "linux-"):
+		return "linux-" + strings.SplitN(p, "-", 2)[1]
+	}
+	return ""
 }
 
 // installVersion: the contract's install sequence into <envs>/<v> (first install and repair). Any leftover folder
@@ -144,8 +186,8 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 	var stderr bytes.Buffer
 	cmd.Stdout = l.Out
 	cmd.Stderr = io.MultiWriter(l.Out, &stderr)
-	cmd.Env = withEnv(os.Environ(), map[string]string{"PYTHONIOENCODING": "utf-8", "KERNCOUNT_HOME": l.P.Home,
-		"KERNCOUNT_ENVS": l.P.Envs, "KERNCOUNT_MODELS": l.P.ModelsDir(), "KERNCOUNT_UV": l.uv})
+	cmd.Env = pyEnv(map[string]string{"KERNCOUNT_HOME": l.P.Home, "KERNCOUNT_ENVS": l.P.Envs,
+		"KERNCOUNT_MODELS": l.P.ModelsDir(), "KERNCOUNT_UV": l.uv})
 	if err := cmd.Run(); err != nil {
 		msg := firstLine(stderr.String())
 		if msg == "" {
@@ -190,7 +232,7 @@ func (l *Launcher) warnIfNoStardist(v string) {
 	ctx, cancel := context.WithTimeout(context.Background(), stardistProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, pythonIn(dir), "-P", "-c", "import tensorflow, stardist")
-	cmd.Env = withEnv(os.Environ(), map[string]string{"PYTHONIOENCODING": "utf-8"})
+	cmd.Env = pyEnv(nil)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		l.logEvent("stardist-ok", v)

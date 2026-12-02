@@ -162,3 +162,13 @@ def test_lock_paths(tmp_path):
     assert prepare._prepare_lock(home, "0.5.1").path == home / LOCKS["prepare"].format(version="0.5.1")
     assert prepare._install_lock(home).path == home / LOCKS["install"]
     assert LOCKS["windows_range"] == {"offset": 0, "length": 1}  # _fs._try_lock: seek(0) + msvcrt.locking(.., 1)
+
+
+# ---------------------------------------------------------------- platform -> lock key (READY.json "platform")
+
+PLATFORMS = load("platforms.json")
+
+
+@pytest.mark.parametrize("plat,machine,key", PLATFORMS["cases"])
+def test_platform_key(plat, machine, key):
+    assert release.platform_key(plat, machine) == key

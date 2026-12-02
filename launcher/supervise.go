@@ -528,7 +528,7 @@ func (l *Launcher) startOnce(v string, trial bool) startResult {
 }
 
 func (l *Launcher) guiEnv() []string {
-	return withEnv(os.Environ(), map[string]string{
+	return pyEnv(map[string]string{
 		"KERNCOUNT_LAUNCHER":    launcherProtocol,
 		"KERNCOUNT_HOME":        l.P.Home,
 		"KERNCOUNT_ENVS":        l.P.Envs,
