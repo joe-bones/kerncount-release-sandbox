@@ -16,7 +16,7 @@ from . import paths
 
 LOG_NAME = "update.log"
 ACTORS = ("launcher", "gui")
-_WS = re.compile(r"[\t\r\n\x00-\x08\x0b\x0c\x0e-\x1f]+")
+_WS = re.compile("[\t\r\n\x00-\x08\x0b\x0c\x0e-\x1f\x85\u2028\u2029]+")  # = Go launcher
 MAX_DETAIL = 2000
 
 

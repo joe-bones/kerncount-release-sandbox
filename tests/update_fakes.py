@@ -64,14 +64,17 @@ class ReleaseServer:
 
 def make_release(folder: Path, version: str, *, impact: str = "none", history=None, wheel: bytes | None = None,
                  lock: bytes = b"# empty lock\n", min_launcher: int = 2, **extra) -> dict:
-    """Write wheel + locks + latest.json for `version` into `folder` (flat, like KERNCOUNT_UPDATE_URL expects)."""
-    folder.mkdir(parents=True, exist_ok=True)
+    """Publish wheel + locks + latest.json of `version` under `folder` in GitHub's releases layout, which is what
+    KERNCOUNT_UPDATE_URL replaces: ``download/v<version>/<name>`` and ``latest/download/latest.json`` (the newest
+    call wins, like GitHub's "latest")."""
+    tagdir = release_dir(folder, version)
+    tagdir.mkdir(parents=True, exist_ok=True)
     wheel = wheel if wheel is not None else f"fake wheel {version}".encode() * 50
     wname = f"kerncount-{version}-py3-none-any.whl"
-    (folder / wname).write_bytes(wheel)
+    (tagdir / wname).write_bytes(wheel)
     files = {"wheel": {"name": wname, "sha256": sha(wheel)}}
     for p in PLATFORMS:
-        (folder / f"lock-{p}.txt").write_bytes(lock)
+        (tagdir / f"lock-{p}.txt").write_bytes(lock)
         files[f"lock-{p}"] = {"name": f"lock-{p}.txt", "sha256": sha(lock)}
     if history is None:
         history = [{"version": version, "published": "2026-12-10", "results_impact": impact,
@@ -79,8 +82,16 @@ def make_release(folder: Path, version: str, *, impact: str = "none", history=No
     doc = {"schema": "kerncount.release/1", "version": version, "tag": f"v{version}", "published": "2026-12-10",
            "results_impact": impact, "results_impact_detail": [], "notes_md": f"## {version}\n- things",
            "min_launcher": min_launcher, "python": "3.12.8", "files": files, "history": history, **extra}
-    (folder / "latest.json").write_text(json.dumps(doc))
+    (tagdir / "latest.json").write_text(json.dumps(doc))
+    latest = Path(folder) / "latest" / "download"
+    latest.mkdir(parents=True, exist_ok=True)
+    (latest / "latest.json").write_text(json.dumps(doc))
     return doc
+
+
+def release_dir(folder: Path, version: str) -> Path:
+    """Where make_release puts the assets of `version` (GitHub: <base>/download/v<version>/)."""
+    return Path(folder) / "download" / f"v{version}"
 
 
 FAKE_UV = r'''#!{python}
@@ -168,7 +179,11 @@ def uv_calls(log: Path) -> list[list[str]]:
 
 
 def write_ready(folder: Path, version: str | None = None, stardist=None) -> None:
+    """A READY version folder: READY.json + the venv interpreter (a READY.json alone doesn't count)."""
     folder.mkdir(parents=True, exist_ok=True)
+    py = folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.touch()
     (folder / "READY.json").write_text(json.dumps({
         "schema": "kerncount.ready/1", "version": version or folder.name, "python": "3.12.8",
         "platform": "macos-arm64", "lock_sha256": "0" * 64, "wheel_sha256": "0" * 64, "files_checked": 1,

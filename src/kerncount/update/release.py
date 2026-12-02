@@ -182,16 +182,20 @@ def release_from_api(data) -> Release:
 
 # ---------------------------------------------------------------- URLs (pinned repository)
 
+def releases_base() -> str:
+    """``https://github.com/joe-bones/kerncount/releases``, or ``KERNCOUNT_UPDATE_URL`` which replaces it (contract
+    amendment: same layout as GitHub, shared with the Go launcher)."""
+    return net.override_url() or net.RELEASES
+
+
 def latest_url() -> str:
-    o = net.override_url()
-    return f"{o}/latest.json" if o else f"{net.RELEASES}/latest/download/latest.json"
+    return f"{releases_base()}/latest/download/latest.json"
 
 
 def asset_url(release: Release, name: str) -> str:
     if not is_plain_name(name):
         raise ReleaseError(f"{name!r} is not a plain file name")
-    o = net.override_url()
-    return f"{o}/{name}" if o else f"{net.RELEASES}/download/{release.tag}/{name}"
+    return f"{releases_base()}/download/{release.tag}/{name}"
 
 
 def fetch_latest(etag: str | None = None, last_modified: str | None = None):

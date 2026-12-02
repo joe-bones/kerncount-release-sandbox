@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from kerncount.update import finalize, log, prepare, release, state
+from kerncount.update import finalize, log, paths, prepare, release, state
 from kerncount.update.selftest import IMAGE, make_image
-from update_fakes import ReleaseServer, install_fake_uv, make_release, sha, uv_calls, write_ready
+from update_fakes import ReleaseServer, install_fake_uv, make_release, release_dir, sha, uv_calls, write_ready
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="fake uv/python are POSIX scripts")
@@ -77,8 +77,8 @@ def test_prepare_happy_path(env):
     assert json.loads((dl / "latest.json").read_text())["version"] == "0.5.1"
     assert not list(dl.glob("*.part"))
     calls = uv_calls(env.log)
-    assert calls[0] == ["python", "install", "3.12.8"]
-    assert calls[1][:3] == ["venv", "--python", "3.12.8"] and calls[1][3] == str(env.envs / "0.5.1")
+    assert calls[0] == ["python", "install", "--managed-python", "3.12.8"]  # never a system Python (amendment)
+    assert calls[1][:4] == ["venv", "--managed-python", "--python", "3.12.8"] and calls[1][4] == str(env.envs / "0.5.1")
     py = str(env.envs / "0.5.1" / "bin" / "python")
     assert calls[2][:5] == ["pip", "sync", "--python", py, "--require-hashes"] and "--refresh" not in calls[2]
     assert calls[3][:5] == ["pip", "install", "--python", py, "--no-deps"] and "--reinstall" not in calls[3]
@@ -113,7 +113,7 @@ def test_prepare_already_ready_folder_just_sets_pending(env):
 @posix_only
 def test_prepare_corrupted_wheel_rejected(env):
     rel = env.release()
-    w = env.srv.root / "rel" / rel.wheel.name
+    w = release_dir(env.srv.root / "rel", rel.version) / rel.wheel.name
     w.write_bytes(w.read_bytes()[:-1] + b"X")  # damaged on the server / in transit
     r = _prep(env, rel)
     assert not r.ok and r.step == "download" and "checksum mismatch" in r.message
@@ -128,8 +128,8 @@ def test_prepare_corrupted_wheel_rejected(env):
 @posix_only
 def test_prepare_truncated_download(env):
     rel = env.release()
-    body = (env.srv.root / "rel" / rel.wheel.name).read_bytes()
-    env.srv.routes[f"/rel/{rel.wheel.name}"] = (200, {"Content-Length": str(len(body))}, body[: len(body) // 2])
+    body = (release_dir(env.srv.root / "rel", rel.version) / rel.wheel.name).read_bytes()
+    env.srv.routes[f"/rel/download/{rel.tag}/{rel.wheel.name}"] = (200, {"Content-Length": str(len(body))}, body[: len(body) // 2])
     r = _prep(env, rel)
     assert not r.ok and r.step == "download"
     assert not list((env.home / "downloads" / "0.5.1").glob("*.part"))
@@ -140,14 +140,14 @@ def test_prepare_reuses_verified_download_and_replaces_damaged_one(env):
     rel = env.release()
     dl = env.home / "downloads" / "0.5.1"
     dl.mkdir(parents=True)
-    shutil.copy(env.srv.root / "rel" / rel.wheel.name, dl / rel.wheel.name)  # verified earlier
+    shutil.copy(release_dir(env.srv.root / "rel", rel.version) / rel.wheel.name, dl / rel.wheel.name)  # verified earlier
     (dl / "lock-macos-arm64.txt").write_bytes(b"damaged")  # e.g. a disk error since
     (dl / "lock-windows-x86_64.txt").write_bytes(b"damaged")
     (dl / "lock-macos-x86_64.txt").write_bytes(b"damaged")
     (dl / f"{rel.wheel.name}.part").write_bytes(b"half")  # interrupted earlier download
     r = _prep(env, rel)
     assert r.ok, r.detail
-    assert env.srv.hits.get(f"/rel/{rel.wheel.name}") is None  # reused, not downloaded again
+    assert env.srv.hits.get(f"/rel/download/{rel.tag}/{rel.wheel.name}") is None  # reused, not downloaded again
     assert sum(v for k, v in env.srv.hits.items() if "lock-" in k) == 1  # the damaged lock was re-fetched
 
 
@@ -162,7 +162,9 @@ def test_prepare_offline(env, monkeypatch):
 # ---------------------------------------------------------------- half-built folders
 
 @posix_only
-def test_prepare_removes_interrupted_folders(env):
+def test_prepare_replaces_only_its_own_interrupted_folder(env):
+    """Contract amendment: non-READY folders are the launcher's to delete; prepare removes only <envs>/<v> of the
+    version it is preparing (it holds v's prepare lock; v is not in state.json; no launcher is installing)."""
     rel = env.release()
     half = env.envs / "0.5.1"
     (half / "lib" / "site-packages").mkdir(parents=True)  # an interrupted earlier attempt at this version
@@ -170,35 +172,39 @@ def test_prepare_removes_interrupted_folders(env):
     torn = env.envs / "0.4.5"
     torn.mkdir()
     (torn / "READY.json").write_text('{"schema": "kerncount.ready/1", "ver')  # torn READY = not ready
-    (env.envs / "notes").mkdir()  # not a version folder: left alone
     r = _prep(env, rel)
     assert r.ok, r.detail
-    assert not (env.envs / "0.4.0").exists() and not torn.exists()
-    assert (env.envs / "notes").exists() and state.read_ready(env.envs / "0.5.0")
+    assert (env.envs / "0.4.0").exists() and torn.exists()  # not ours: the launcher deletes them at its start
     assert state.read_ready(half) is not None  # rebuilt from scratch
 
 
 @posix_only
-def test_remove_incomplete_keeps_state_versions_and_other_preparations(env):
-    (env.envs / "0.6.0").mkdir()  # being prepared by another window (holds its prepare lock)
-    (env.envs / "0.7.0").mkdir()  # pending in state.json without READY (a launcher bug): not ours to delete
+def test_leftover_not_removed_while_a_launcher_installs(env):
+    (env.envs / "0.5.1" / "lib").mkdir(parents=True)
+    code = ("import sys, time; sys.path.insert(0, %r); from kerncount.update import prepare; "
+            "l = prepare._install_lock(__import__('pathlib').Path(sys.argv[1])); assert l.acquire(); "
+            "print('locked', flush=True); time.sleep(30)") % str(SRC)
+    p = subprocess.Popen([sys.executable, "-c", code, str(env.home)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert p.stdout.readline().strip() == "locked"
+        r = _prep(env, env.release())
+        assert not r.ok and "installed or repaired in another window" in r.message
+        assert (env.envs / "0.5.1" / "lib").exists()
+    finally:
+        p.kill()
+        p.wait()
+    assert _prep(env, env.release()).ok
+
+
+@posix_only
+def test_leftover_in_state_is_never_removed(env):
+    (env.envs / "0.7.0").mkdir()  # old in state.json without READY (a launcher bug): not ours to delete
     st = state.read_state(env.home, env.envs)
     st.old = "0.7.0"
     with state.lock(env.home):
         state.write_state(st, env.home)
-    code = ("import sys, time; sys.path.insert(0, %r); from kerncount.update import prepare; "
-            "l = prepare._prepare_lock(__import__('pathlib').Path(sys.argv[1]), '0.6.0'); assert l.acquire(); "
-            "print('locked', flush=True); time.sleep(30)") % str(SRC)
-    (env.home / "downloads" / "0.6.0").mkdir(parents=True)
-    p = subprocess.Popen([sys.executable, "-c", code, str(env.home)], stdout=subprocess.PIPE, text=True)
-    try:
-        assert p.stdout.readline().strip() == "locked"
-        assert prepare.remove_incomplete(env.home, env.envs) == []
-        assert (env.envs / "0.6.0").exists() and (env.envs / "0.7.0").exists()
-    finally:
-        p.kill()
-        p.wait()
-    assert prepare.remove_incomplete(env.home, env.envs) == ["0.6.0"]
+    r = _prep(env, env.release("0.7.0"))
+    assert not r.ok and (env.envs / "0.7.0").exists()
 
 
 # ---------------------------------------------------------------- failures, refresh, retry budget
@@ -417,6 +423,8 @@ def _prefix(tmp_path, link_cache: Path | None = None):
     _site(prefix).mkdir(parents=True)
     _, tver = _copy_dist("tifffile", prefix)
     _fake_kerncount(prefix, "0.0.1")
+    paths.venv_python(prefix).parent.mkdir(parents=True, exist_ok=True)
+    paths.venv_python(prefix).touch()  # a READY.json counts only next to the venv's interpreter
     lock = tmp_path / "lock.txt"
     lock.write_text(f"# uv pip compile\ntifffile=={tver} \\\n    --hash=sha256:{'a' * 64}\n    # via kerncount\n")
     wheel = tmp_path / "kerncount-0.0.1-py3-none-any.whl"

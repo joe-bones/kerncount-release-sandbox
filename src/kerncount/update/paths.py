@@ -17,15 +17,16 @@ def home_dir() -> Path:
         return Path(base) / "kerncount"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "kerncount"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "kerncount"
+    return Path.home() / ".local" / "share" / "kerncount"  # development only; = Go launcher
 
 
 def envs_dir(home: Path | None = None) -> Path:
-    """<envs>: Windows %LOCALAPPDATA%\\kcv (short paths for TensorFlow), elsewhere <home>/versions."""
+    """<envs>: Windows %LOCALAPPDATA%\\kcv (short paths for TensorFlow), elsewhere <home>/versions. With
+    KERNCOUNT_HOME set (and no KERNCOUNT_ENVS) it is <home>/versions on every OS, like the Go launcher."""
     env = os.environ.get("KERNCOUNT_ENVS")
     if env:
         return Path(env)
-    if sys.platform == "win32" and home is None:
+    if sys.platform == "win32" and home is None and not os.environ.get("KERNCOUNT_HOME"):
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         return Path(base) / "kcv"
     return Path(home or home_dir()) / "versions"

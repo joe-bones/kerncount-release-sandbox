@@ -3,8 +3,8 @@
 The running version is never touched. Every failure before ``READY.json`` leaves only a folder that is deleted
 (here, and at the next start). Install sequence = Contracts steps 1-5 (identical in the Go launcher):
 
-1. ``uv python install <python>``
-2. ``uv venv --python <python> <envs>/<X.Y.Z>``
+1. ``uv python install --managed-python <python>``
+2. ``uv venv --managed-python --python <python> <envs>/<X.Y.Z>``
 3. ``uv pip sync --python <py> --require-hashes [--refresh] <lock>``
 4. ``uv pip install --python <py> --no-deps [--reinstall --refresh] <wheel>``
 5. ``<py> -P -m kerncount.update.finalize --lock <lock> --wheel <wheel> [--require-stardist]``
@@ -87,23 +87,28 @@ def _being_prepared(home: Path, version: str) -> bool:
     return True
 
 
-def remove_incomplete(home: Path | None = None, envs: Path | None = None, keep: set | None = None) -> list[str]:
-    """Delete X.Y.Z version folders without a valid READY.json (interrupted attempts, D12), except versions in
-    state.json (current/pending/old), `keep`, and versions another window is preparing. Returns deleted versions."""
-    home = Path(home or paths.home_dir())
-    envs = Path(envs or paths.envs_dir(home))
-    st = state.read_state(home, envs)
-    protect = state.protected_versions(st) | set(keep or ())
-    gone = []
-    for v, folder, ready in state.version_folders(envs):
-        if ready is not None or v in protect or _being_prepared(home, v):
-            continue
-        if rmtree(folder):
-            gone.append(v)
-            log.log_event("removed-incomplete", str(folder), home)
-        else:
-            log.log_event("remove-failed", str(folder), home)
-    return gone
+def _install_lock(home: Path) -> FileLock:
+    """``<home>/install.lock``: held by the Go launcher while it installs (first install, repair)."""
+    return FileLock(Path(home) / "install.lock", timeout=0, blocking=False)
+
+
+def _remove_leftover(home: Path, envs: Path, v: str) -> None:
+    """An interrupted earlier attempt left ``<envs>/<v>`` without READY.json. Other non-READY folders are the
+    launcher's to delete (contract amendment); this one may go because the caller holds v's prepare lock, v is not
+    in state.json, and no launcher is installing (install.lock free)."""
+    target = envs / v
+    if v in state.protected_versions(state.read_state(home, envs)):
+        raise _Fail("An earlier, unfinished update folder is still in use; restart kerncount and try again.",
+                    f"{target} is referenced by state.json", "check")
+    ilock = _install_lock(home)
+    if not ilock.acquire():
+        raise _Fail("kerncount is being installed or repaired in another window; try again in a few minutes.",
+                    "install.lock is held", "check")
+    try:
+        if rmtree(target):
+            log.log_event("removed-incomplete", str(target), home)
+    finally:
+        ilock.release()
 
 
 def prune_downloads(home: Path, keep: set[str]) -> None:
@@ -296,6 +301,7 @@ def prepare(rel: release.Release, *, home: Path | None = None, envs: Path | None
     except OSError as e:
         return PrepareResult(False, v, "Could not write to the kerncount folder.", str(e), step="check")
 
+    ours = {"created": False}  # set once this attempt starts building <envs>/<v>: only then is it ours to delete
     try:
         pstate = state.read_prepare(home)
         if pstate.attempts_left(v) <= 0:
@@ -306,21 +312,23 @@ def prepare(rel: release.Release, *, home: Path | None = None, envs: Path | None
         log.log_event("prepare-start", f"{v} attempt {n}/{state.MAX_ATTEMPTS}" + (" --refresh" if refresh else ""),
                       home)
         try:
-            ready = _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, output, cancel)
+            ready = _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, output, cancel, ours)
         except net.Cancelled:
-            rmtree(envs / v)
+            if ours["created"]:
+                rmtree(envs / v)
             state.undo_attempt(v, home)
             log.log_event("prepare-cancelled", v, home)
             return PrepareResult(False, v, "Update cancelled.", cancelled=True, output_tail=tail)
         except _Fail as f:
-            removed = rmtree(envs / v)
+            removed = rmtree(envs / v) if ours["created"] else True
             if f.refresh:
                 state.set_refresh(v, True, home)
             log.log_event("prepare-failed", f"{v} [{f.step}] {f.detail}" + ("" if removed else
                                                                               " (folder not removed)"), home)
             return PrepareResult(False, v, str(f), f.detail, step=f.step, output_tail=tail)
         except Exception as e:  # unexpected: still never leave a half-built folder behind
-            rmtree(envs / v)
+            if ours["created"]:
+                rmtree(envs / v)
             log.log_event("prepare-failed", f"{v} unexpected {type(e).__name__}: {e}", home)
             return PrepareResult(False, v, "The update failed unexpectedly; see update.log.", f"{type(e).__name__}: {e}",
                                  step="unknown", output_tail=tail)
@@ -345,7 +353,7 @@ def prepare(rel: release.Release, *, home: Path | None = None, envs: Path | None
         return PrepareResult(True, v, f"kerncount {v} is ready. It starts with the next restart.", ready=ready,
                              step="ready", output_tail=tail)
     except Exception as e:  # bookkeeping failed (disk full, lock timeout): report, never crash the GUI thread
-        if state.read_state(home, envs).pending != v:
+        if ours["created"] and state.read_state(home, envs).pending != v:
             rmtree(envs / v)
         log.log_event("prepare-failed", f"{v} bookkeeping {type(e).__name__}: {e}", home)
         return PrepareResult(False, v, "Could not write to the kerncount folder.", f"{type(e).__name__}: {e}",
@@ -388,7 +396,7 @@ def _fetch_asset(rel, asset: release.Asset, dl: Path, progress, cancel) -> Path:
     return dest
 
 
-def _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, output, cancel) -> dict:
+def _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, output, cancel, ours) -> dict:
     v = rel.version
     target = envs / v
     free = _free_bytes(envs)
@@ -398,7 +406,8 @@ def _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, 
         raise _Fail("The kerncount launcher's uv tool is missing; start kerncount from the launcher.",
                     f"uv not found at {uv}", "check")
 
-    remove_incomplete(home, envs)
+    if target.exists():
+        _remove_leftover(home, envs, v)
     if target.exists():
         raise _Fail("An earlier, unfinished update folder could not be removed; restart the computer and try again.",
                     f"{target} still exists", "check")
@@ -424,9 +433,10 @@ def _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, 
         return out, err
 
     envs.mkdir(parents=True, exist_ok=True)
-    step("python", [uv, "python", "install", rel.python],
+    ours["created"] = True  # from here on <envs>/<v> is this attempt's (prepare lock held, not in state.json)
+    step("python", [uv, "python", "install", "--managed-python", rel.python],
          f"Python {rel.python} could not be installed. Check the internet connection; behind a proxy, ask IT.")
-    step("venv", [uv, "venv", "--python", rel.python, target], "The new environment could not be created.")
+    step("venv", [uv, "venv", "--managed-python", "--python", rel.python, target], "The new environment could not be created.")
 
     # the lock follows the *new* interpreter's platform, never a guess
     out, _ = step("venv", [py, "-I", "-c", "import sysconfig, platform; print(sysconfig.get_platform()); "

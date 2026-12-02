@@ -2,8 +2,9 @@
 
 - HTTPS only, and every redirect must stay HTTPS on GitHub (``github.com``, ``api.github.com``,
   ``*.githubusercontent.com``).
-- ``KERNCOUNT_UPDATE_URL`` (test builds; the GUI shows a "TEST UPDATE SOURCE" banner when it is set) replaces the
-  release folder. Its own origin is also allowed, and plain ``http`` is accepted for loopback hosts only (the
+- ``KERNCOUNT_UPDATE_URL`` (test builds; the GUI shows a "TEST UPDATE SOURCE" banner when it is set) replaces
+  ``https://github.com/joe-bones/kerncount/releases`` (same layout: ``<base>/latest/download/latest.json``,
+  ``<base>/download/<tag>/<name>``; identical in the Go launcher). Its own origin is also allowed, and plain ``http`` is accepted for loopback hosts only (the
   pytest fixture), never for anything on the network.
 - Timeouts: 5 s to connect, then 15 s per read for the check (downloads: 60 s per read).
 - Requests carry only ``User-Agent: kerncount/<version>``.

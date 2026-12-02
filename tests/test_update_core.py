@@ -15,6 +15,8 @@ import pytest
 from kerncount.update import _fs, check, log, net, release, state, version
 from update_fakes import ReleaseServer, make_release, sha, write_ready
 
+LATEST = "/rel/latest/download/latest.json"
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
@@ -166,8 +168,9 @@ def test_asset_urls_are_pinned(monkeypatch, tmp_path):
         "https://github.com/joe-bones/kerncount/releases/download/v0.5.0/kerncount-0.5.0-py3-none-any.whl")
     with pytest.raises(release.ReleaseError):
         release.asset_url(r, "../x")
-    monkeypatch.setenv("KERNCOUNT_UPDATE_URL", "http://127.0.0.1:9/rel/")
-    assert release.asset_url(r, "a.txt") == "http://127.0.0.1:9/rel/a.txt"
+    monkeypatch.setenv("KERNCOUNT_UPDATE_URL", "http://127.0.0.1:9/rel/")  # replaces .../releases (like GitHub)
+    assert release.asset_url(r, "a.txt") == "http://127.0.0.1:9/rel/download/v0.5.0/a.txt"
+    assert release.latest_url() == "http://127.0.0.1:9/rel/latest/download/latest.json"
 
 
 # ---------------------------------------------------------------- results impact (D13)
@@ -354,13 +357,13 @@ def test_check_daily_cache_and_force(home, server):
     r = check.check(home=home, now=now, installed="0.4.9")
     assert r.error is None and r.release.version == "0.5.0" and r.newer and not r.from_cache
     assert r.impact.value == "may-change-results" and [e.version for e in r.impact.releases] == ["0.5.0"]
-    assert server.hits["/rel/latest.json"] == 1
+    assert server.hits[LATEST] == 1
     r2 = check.check(home=home, now=now + 3600, installed="0.4.9")
-    assert r2.from_cache and r2.release.version == "0.5.0" and server.hits["/rel/latest.json"] == 1
+    assert r2.from_cache and r2.release.version == "0.5.0" and server.hits[LATEST] == 1
     check.check(home=home, now=now + 3600, installed="0.4.9", force=True)
-    assert server.hits["/rel/latest.json"] == 2
+    assert server.hits[LATEST] == 2
     check.check(home=home, now=now + 3600 + 25 * 3600, installed="0.4.9")
-    assert server.hits["/rel/latest.json"] == 3
+    assert server.hits[LATEST] == 3
     assert any(e["event"] == "check" for e in log.tail(home=home))
 
 
@@ -370,9 +373,9 @@ def test_check_opt_out(home, server, monkeypatch):
     assert r.disabled == "setting" and r.release is None and not server.hits
     assert check.check(home=home, enabled=False, force=True, installed="0.4.9").release is not None  # Check now
     monkeypatch.setenv("KERNCOUNT_NO_UPDATE_CHECK", "1")
-    n = server.hits["/rel/latest.json"]
+    n = server.hits[LATEST]
     r = check.check(home=home, force=True, installed="0.4.9", now=time.time() + 10 * 86400)
-    assert r.disabled == "env" and server.hits["/rel/latest.json"] == n
+    assert r.disabled == "env" and server.hits[LATEST] == n
     assert r.release is not None  # the cached result is still shown
 
 
@@ -390,7 +393,7 @@ def test_check_keeps_last_good_release_on_garbage(home, server):
     make_release(server.root / "rel", "0.5.0")
     now = 1_800_000_000.0
     check.check(home=home, now=now, installed="0.4.9")
-    (server.root / "rel" / "latest.json").write_bytes(b'{"schema": "kerncount.release/1", "vers')  # truncated
+    (server.root / "rel" / "latest" / "download" / "latest.json").write_bytes(b'{"schema": "kerncount.release/1", "vers')  # truncated
     r = check.check(home=home, now=now + 2 * 86400, installed="0.4.9")
     assert r.error == "The update information from GitHub is damaged."
     assert r.release.version == "0.5.0"
@@ -429,7 +432,7 @@ def test_check_etag_not_modified(home, server):
         handler.end_headers()
         handler.wfile.write(body)
 
-    server.routes["/rel/latest.json"] = h
+    server.routes[LATEST] = h
     check.check(home=home, now=1e9, installed="0.4.9")
     r = check.check(home=home, now=1e9 + 2 * 86400, installed="0.4.9")
     assert calls == [None, '"v1"'] and r.error is None and r.release.version == "0.5.0"

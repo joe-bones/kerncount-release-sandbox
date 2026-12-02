@@ -38,19 +38,26 @@ def lock(home: Path | None = None, timeout: float = 30.0) -> FileLock:
 # ---------------------------------------------------------------- READY.json
 
 def read_ready(folder: Path) -> dict | None:
-    """The folder's READY.json when it is valid and names the folder's own version; else None (= not ready)."""
+    """The folder's READY.json when it is valid and names the folder's own version, and the venv's interpreter exists;
+    else None (= not ready). Same rule as the Go launcher (tests/fixtures/update-contract/ready.json)."""
     folder = Path(folder)
     r = read_json(folder / READY_NAME)
     if not r or r.get("schema") != READY_SCHEMA or r.get("version") != folder.name or not is_valid(folder.name):
         return None
     st = r.get("selftest")
-    if not isinstance(st, dict) or not isinstance(st.get("classical_count"), int):
+    if not isinstance(st, dict) or not _is_int(st.get("classical_count")):
         return None
-    if st.get("stardist") not in (True, False, None):
+    if "stardist" in st and not (st["stardist"] is None or isinstance(st["stardist"], bool)):
         return None
-    if not isinstance(r.get("files_checked"), int):
+    if not _is_int(r.get("files_checked")):
+        return None
+    if not paths.venv_python(folder).is_file():
         return None
     return r
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
 
 
 def version_folders(envs: Path | None = None) -> list[tuple[str, Path, dict | None]]:
