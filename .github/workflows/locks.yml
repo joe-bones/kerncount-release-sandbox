@@ -1,0 +1,22 @@
+name: Locks up to date
+# Fails when locks/lock-*.txt are stale relative to pyproject.toml (fix: sh scripts/lock.sh, commit locks/).
+# release.yml runs the same check before publishing.
+on:
+  pull_request:
+    paths: ["pyproject.toml", "locks/**", "scripts/lock.sh"]
+  push:
+    branches: [main]
+    paths: ["pyproject.toml", "locks/**", "scripts/lock.sh"]
+
+permissions:
+  contents: read
+
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8"
+      - run: sh scripts/lock.sh --check
