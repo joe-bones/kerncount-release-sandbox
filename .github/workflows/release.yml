@@ -27,8 +27,8 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       regression: ${{ steps.meta.outputs.regression }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: ${{ env.UV_VERSION }}
       - name: Tag == pyproject version == __version__, CHANGELOG section with results impact
@@ -53,8 +53,8 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: ${{ env.UV_VERSION }}
       - run: uv build
@@ -62,7 +62,7 @@ jobs:
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: test -f "dist/kerncount-$VERSION-py3-none-any.whl"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-dist
           path: dist/
@@ -97,11 +97,11 @@ jobs:
       SYSPLATFORM: ${{ matrix.sysplatform }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: ${{ env.UV_VERSION }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: python-dist
           path: dist/
@@ -150,15 +150,13 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
       PRERELEASE: ${{ needs.check.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: ${{ env.UV_VERSION }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # No third-party actions in this job: it holds contents: write (publishes what clients auto-install).
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: python-dist
           path: release/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: kerncount-launchers
           path: release/
@@ -166,7 +164,7 @@ jobs:
         run: |
           cp locks/lock-windows-x86_64.txt locks/lock-macos-arm64.txt locks/lock-macos-x86_64.txt release/
           ls -l release/
-          uv run --no-project --python 3.12 python scripts/release_manifest.py build \
+          python3 -I scripts/release_manifest.py build \
             --tag "$GITHUB_REF_NAME" --python "$PYTHON_VERSION" --assets release --notes "$RUNNER_TEMP/notes.md"
           cat release/SHA256SUMS
       - name: Create the release (draft until every asset is uploaded)
