@@ -153,8 +153,8 @@ func unzipMember(data []byte, name string) (io.Reader, error) {
 // download: url -> dst (via dst.part). Go only honours proxy environment variables, so on failure the system's own
 // tools are tried (PowerShell uses the Windows proxy settings, curl the usual variables).
 func (l *Launcher) download(url, dst string) error {
-	if !strings.HasPrefix(url, "https://") && os.Getenv("KERNCOUNT_UPDATE_URL") == "" {
-		return fmt.Errorf("refusing a non-HTTPS download: %s", url)
+	if !urlAllowed(url, overrideBase()) {
+		return fmt.Errorf("refusing a non-HTTPS or non-GitHub download: %s", url)
 	}
 	err := httpGet(url, dst)
 	if err == nil {
@@ -187,8 +187,8 @@ func httpGet(url, dst string) error {
 	client := &http.Client{
 		Timeout: httpTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" && os.Getenv("KERNCOUNT_UPDATE_URL") == "" {
-				return fmt.Errorf("redirect to non-HTTPS %s refused", req.URL)
+			if !urlAllowed(req.URL.String(), overrideBase()) {
+				return fmt.Errorf("redirect to %s refused", req.URL)
 			}
 			if len(via) > 10 {
 				return fmt.Errorf("too many redirects")

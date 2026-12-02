@@ -68,6 +68,9 @@ func (p Paths) ModelsDir() string            { return filepath.Join(p.Home, "mod
 func (p Paths) PythonInstallDir() string     { return filepath.Join(p.Home, "python") }
 func (p Paths) RunningDir() string           { return filepath.Join(p.Home, "running") }
 
+// PrepareLock: held by the GUI (Python) while it prepares version v; that version's folders are not to be touched.
+func (p Paths) PrepareLock(v string) string { return filepath.Join(p.DownloadsDir(v), ".lock") }
+
 func (p Paths) UV() string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(p.Home, "uv.exe")
@@ -83,8 +86,9 @@ func pythonIn(venv string) string {
 	return filepath.Join(venv, "bin", "python")
 }
 
-// parseVersion: strict X.Y.Z (no prefix, suffix or leading '+'). Version strings become folder names, so nothing
-// else is ever accepted from state.json or latest.json.
+// parseVersion: strict X.Y.Z (no prefix, suffix, leading '+' or leading zeros; at most 9 digits each), the same
+// rule as kerncount.update.version.is_valid. Version strings become folder names, so nothing else is ever
+// accepted from state.json or latest.json.
 func parseVersion(s string) ([3]int, bool) {
 	var v [3]int
 	parts := strings.Split(s, ".")
@@ -92,7 +96,7 @@ func parseVersion(s string) ([3]int, bool) {
 		return v, false
 	}
 	for i, p := range parts {
-		if p == "" || len(p) > 9 {
+		if p == "" || len(p) > 9 || (len(p) > 1 && p[0] == '0') {
 			return v, false
 		}
 		for _, c := range p {

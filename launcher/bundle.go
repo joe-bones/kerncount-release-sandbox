@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -44,12 +46,47 @@ type Asset struct {
 	Sha256 string `json:"sha256"`
 }
 
-// Release base URL; assets are <base>/download/<tag>/<name>. KERNCOUNT_UPDATE_URL replaces the base (test
-// builds; the launcher prints a visible warning when it is set).
+// Release base URL; assets are <base>/download/<tag>/<name>, the newest release's latest.json is
+// <base>/latest/download/latest.json. KERNCOUNT_UPDATE_URL replaces the base (test builds; the launcher prints a
+// visible warning when it is set). Identical in kerncount.update.release (tests/fixtures/update-contract/urls.json).
 const defaultReleaseBase = "https://github.com/joe-bones/kerncount/releases"
 
+const updateURLEnv = "KERNCOUNT_UPDATE_URL"
+
+func overrideBase() string { return strings.TrimRight(strings.TrimSpace(os.Getenv(updateURLEnv)), "/") }
+
+func releaseBase() string {
+	if u := overrideBase(); u != "" {
+		return u
+	}
+	return defaultReleaseBase
+}
+
+func assetURL(tag, name string) string { return releaseBase() + "/download/" + tag + "/" + name }
+
+// latestURL: what the GUI's update check reads (the launcher itself only fetches a given version's files).
+func latestURL() string { return releaseBase() + "/latest/download/latest.json" }
+
+var (
+	plainNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$`)
+	pythonRE    = regexp.MustCompile(`^3\.[0-9]{1,3}(\.[0-9]{1,3})?$`)
+	sha256RE    = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+)
+
+// plainName: safe as a local file name and a URL segment on every OS (= kerncount.update.release.is_plain_name).
 func plainName(n string) bool {
-	return n != "" && n != "." && n != ".." && !strings.ContainsAny(n, `/\:`) && !strings.Contains(n, "..")
+	if !plainNameRE.MatchString(n) || strings.Contains(n, "..") || strings.HasSuffix(n, ".") {
+		return false
+	}
+	stem := strings.ToUpper(strings.SplitN(n, ".", 2)[0])
+	switch stem {
+	case "CON", "PRN", "AUX", "NUL":
+		return false
+	}
+	if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '0' && stem[3] <= '9' {
+		return false
+	}
+	return true
 }
 
 func parseRelease(b []byte) (*Release, error) {
@@ -63,29 +100,45 @@ func parseRelease(b []byte) (*Release, error) {
 	if !validVersion(r.Version) {
 		return nil, fmt.Errorf("latest.json version %q is not X.Y.Z", r.Version)
 	}
-	if r.Tag == "" {
-		r.Tag = "v" + r.Version
+	// the same checks as kerncount.update.release.parse_release for everything the launcher uses
+	// (tests/fixtures/update-contract/release.json)
+	if r.Tag != "v"+r.Version {
+		return nil, fmt.Errorf("latest.json tag %q does not match version %s", r.Tag, r.Version)
 	}
-	if !plainName(r.Tag) {
-		return nil, fmt.Errorf("latest.json tag %q is not allowed", r.Tag)
+	if !pythonRE.MatchString(r.Python) {
+		return nil, fmt.Errorf("latest.json python %q is not a version like 3.12.8", r.Python)
 	}
-	if r.Python == "" || strings.ContainsAny(r.Python, " /\\") {
-		return nil, fmt.Errorf("latest.json python %q is not allowed", r.Python)
-	}
-	if _, ok := r.Files["wheel"]; !ok {
-		return nil, fmt.Errorf("latest.json has no wheel")
-	}
+	files := map[string]Asset{}
+	seen := map[string]bool{}
 	for k, a := range r.Files {
+		if k != "wheel" && !strings.HasPrefix(k, "lock-") {
+			continue // unknown kinds of assets are ignored
+		}
 		if !plainName(a.Name) {
 			return nil, fmt.Errorf("latest.json file name %q (%s) is not a plain file name", a.Name, k)
 		}
-		if len(a.Sha256) != 64 {
-			return nil, fmt.Errorf("latest.json sha256 of %s is not 64 hex characters", a.Name)
+		if !sha256RE.MatchString(a.Sha256) {
+			return nil, fmt.Errorf("latest.json sha256 of %s is not a SHA-256 hex digest", a.Name)
 		}
-		if _, err := hex.DecodeString(a.Sha256); err != nil {
-			return nil, fmt.Errorf("latest.json sha256 of %s is not hex", a.Name)
+		lower := strings.ToLower(a.Name)
+		if seen[lower] || lower == "latest.json" {
+			return nil, fmt.Errorf("latest.json: file names must be distinct and not latest.json (%s)", a.Name)
 		}
+		seen[lower] = true
+		if strings.HasPrefix(k, "lock-") && !strings.HasSuffix(a.Name, ".txt") {
+			return nil, fmt.Errorf("latest.json: %s %q is not a .txt lock file", k, a.Name)
+		}
+		a.Sha256 = strings.ToLower(a.Sha256)
+		files[k] = a
 	}
+	w, ok := files["wheel"]
+	if !ok {
+		return nil, fmt.Errorf("latest.json has no wheel")
+	}
+	if !strings.HasPrefix(w.Name, "kerncount-"+r.Version+"-") || !strings.HasSuffix(w.Name, ".whl") {
+		return nil, fmt.Errorf("latest.json wheel %q does not belong to kerncount %s", w.Name, r.Version)
+	}
+	r.Files = files
 	return &r, nil
 }
 
@@ -137,7 +190,7 @@ func (l *Launcher) ensureRelease(v string) (*Release, error) {
 		}
 		return r, nil
 	}
-	url := l.releaseBase() + "/download/v" + v + "/latest.json"
+	url := assetURL("v"+v, "latest.json")
 	l.printf("Downloading the release description of kerncount %s...\n", v)
 	if err := l.download(url, path); err != nil {
 		return nil, fmt.Errorf("could not download %s: %w", url, err)
@@ -181,7 +234,7 @@ func (l *Launcher) ensureAsset(r *Release, key string) (string, error) {
 		}
 		os.Remove(dst)
 	}
-	url := l.releaseBase() + "/download/" + r.Tag + "/" + a.Name
+	url := assetURL(r.Tag, a.Name)
 	l.printf("Downloading %s...\n", a.Name)
 	if err := l.download(url, dst); err != nil {
 		return "", fmt.Errorf("could not download %s: %w", url, err)
@@ -193,9 +246,38 @@ func (l *Launcher) ensureAsset(r *Release, key string) (string, error) {
 	return dst, nil
 }
 
-func (l *Launcher) releaseBase() string {
-	if u := os.Getenv("KERNCOUNT_UPDATE_URL"); u != "" {
-		return strings.TrimRight(u, "/")
+var (
+	allowedHosts    = map[string]bool{"github.com": true, "api.github.com": true}
+	allowedSuffixes = []string{".githubusercontent.com"}
+	loopbackHosts   = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
+)
+
+// urlAllowed: the request and redirect policy (= kerncount.update.net.url_allowed): HTTPS to GitHub, or the
+// KERNCOUNT_UPDATE_URL origin (HTTPS, or plain HTTP on a loopback address only).
+func urlAllowed(raw, override string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
 	}
-	return defaultReleaseBase
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
+	if override != "" {
+		if o, err := url.Parse(override); err == nil {
+			same := scheme == strings.ToLower(o.Scheme) && host == strings.ToLower(o.Hostname()) && u.Port() == o.Port()
+			if same && (scheme == "https" || (scheme == "http" && loopbackHosts[host])) {
+				return true
+			}
+		}
+	}
+	if scheme != "https" {
+		return false
+	}
+	if allowedHosts[host] {
+		return true
+	}
+	for _, s := range allowedSuffixes {
+		if strings.HasSuffix(host, s) {
+			return true
+		}
+	}
+	return false
 }
