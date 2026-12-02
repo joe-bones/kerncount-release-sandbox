@@ -57,6 +57,10 @@ def _tumour_project(ws: Path, exp="T", results=False, extra=()) -> Path:
     if results:
         h, _ = plan_lock(s)
         _stats_long(prj, h)
+        # built by this kerncount version (spec §6.3: otherwise the version gate would stop the run)
+        from kerncount import version_gate
+
+        _write(prj / "provenance.json", json.dumps({"software": {"kerncount": version_gate.running_version()}}))
         _write(prj / "tumours.csv", "tumour_id,genotype,flagged\nTLR7 KO / cntrl / -clodro / n1A,TLR7 KO,no\n")
         for name in ("cross_sectional_area_absolute", "cross_sectional_area_normalised", "cross_sectional_area_forest",
                      "perimeter_absolute", "shape_panel"):

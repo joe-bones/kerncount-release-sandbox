@@ -631,6 +631,9 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
     dup_lines = duplicates_mod.summary_lines(duplicates) if duplicates is not None else []
     dup_aff = duplicates_mod.affected(duplicates) if duplicates is not None else {}
     notes = []
+    if gen.get("version_change"):  # spec §6.3: the previous build of this generation came from another version
+        notes.append(f"previously built with another version: {gen['version_change']} (a warning only; the version "
+                     "of this build and every library are in provenance.json)")
     if acc_sum["excluded"]:
         notes.append(f"acceptance enforced: {', '.join(acc_sum['excluded'])} left out of all-n statistics")
     if fallbacks:

@@ -71,7 +71,7 @@ def read_cache(home: Path | None = None) -> dict:
     return out
 
 
-def _cached_release(c: dict) -> release.Release | None:
+def cached_release(c: dict) -> release.Release | None:
     try:
         if "release" in c:
             return release.parse_release(c["release"])
@@ -83,7 +83,7 @@ def _cached_release(c: dict) -> release.Release | None:
 
 
 def _result(c: dict, installed: str, dev: bool, **kw) -> CheckResult:
-    rel = _cached_release(c)
+    rel = cached_release(c)
     r = CheckResult(installed=installed, release=rel, dev=dev,
                     checked_at=_iso(c["checked_ts"]) if "checked_ts" in c else None,
                     last_success=_iso(c["success_ts"]) if "success_ts" in c else None,
@@ -164,3 +164,6 @@ def check_in_background(callback=None, **kwargs) -> threading.Thread:
     t = threading.Thread(target=run, name="kerncount-update-check", daemon=True)
     t.start()
     return t
+
+
+_cached_release = cached_release  # backwards-compatible alias
