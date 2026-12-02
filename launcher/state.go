@@ -141,6 +141,12 @@ func (p Paths) updateState(fn func(s *State)) (State, error) {
 		return State{}, err
 	}
 	defer lk.release()
+	return p.updateStateLocked(fn)
+}
+
+// updateStateLocked: updateState for a caller that already holds the state lock (flock is per open file, so this
+// process taking it a second time would wait for itself).
+func (p Paths) updateStateLocked(fn func(s *State)) (State, error) {
 	s, source, _ := p.readState()
 	before := s.marshal()
 	fn(&s)

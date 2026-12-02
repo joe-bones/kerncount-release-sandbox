@@ -76,15 +76,24 @@ const trashPrefix = ".deleting-"
 //
 // A missing folder is not an error.
 func trashDir(dir string) error {
-	if _, err := os.Lstat(dir); os.IsNotExist(err) {
-		return nil
-	}
-	dst := filepath.Join(filepath.Dir(dir), fmt.Sprintf("%s%s-%d", trashPrefix, filepath.Base(dir), time.Now().UnixNano()))
-	if err := renameRetry(dir, dst); err != nil {
-		return fmt.Errorf("%s is in use (%w)", dir, err)
+	dst, err := moveToTrash(dir)
+	if err != nil || dst == "" {
+		return err
 	}
 	os.RemoveAll(dst) // leftovers (locked files) are retried by cleanTrash
 	return nil
+}
+
+// moveToTrash: the quick first half of trashDir (the rename). Returns the .deleting-* path ("" if dir is missing).
+func moveToTrash(dir string) (string, error) {
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return "", nil
+	}
+	dst := filepath.Join(filepath.Dir(dir), fmt.Sprintf("%s%s-%d", trashPrefix, filepath.Base(dir), time.Now().UnixNano()))
+	if err := renameRetry(dir, dst); err != nil {
+		return "", fmt.Errorf("%s is in use (%w)", dir, err)
+	}
+	return dst, nil
 }
 
 // cleanTrash: finish deletions interrupted earlier.

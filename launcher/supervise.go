@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,12 +76,32 @@ func newLauncher(p Paths, exeDir string, guiArgs []string, out io.Writer) *Launc
 
 func (l *Launcher) printf(format string, a ...any) { fmt.Fprintf(l.Out, format, a...) }
 
-// logEvent appends one line to update.log: ISO-time<TAB>launcher<TAB>event<TAB>detail.
+// update.log line format, identical to kerncount.update.log.format_line (tests/fixtures/update-contract/log.json):
+// UTC time YYYY-MM-DDTHH:MM:SSZ, TAB, actor, TAB, event ("-" if empty), TAB, detail (at most 2000 characters +
+// "..."); runs of tabs, line breaks and other control characters inside a field become one space, and fields are
+// trimmed.
+var logJunk = regexp.MustCompile(`[\t\r\n\x00-\x08\x0b\x0c\x0e-\x1f\x{85}\x{2028}\x{2029}]+`)
+
+const logMaxDetail = 2000
+
+func logClean(s string) string { return strings.TrimSpace(logJunk.ReplaceAllString(s, " ")) }
+
+func formatLogLine(t time.Time, actor, event, detail string) string {
+	event, detail = logClean(event), logClean(detail)
+	if event == "" {
+		event = "-"
+	}
+	if r := []rune(detail); len(r) > logMaxDetail {
+		detail = string(r[:logMaxDetail]) + "..."
+	}
+	return t.UTC().Format("2006-01-02T15:04:05Z") + "\t" + actor + "\t" + event + "\t" + detail + "\n"
+}
+
+// logEvent appends one line to update.log (one write on an O_APPEND file, like the GUI).
 func (l *Launcher) logEvent(event, detail string) {
 	l.logMu.Lock()
 	defer l.logMu.Unlock()
-	clean := strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(detail)
-	line := time.Now().Format(time.RFC3339) + "\tlauncher\t" + event + "\t" + clean + "\n"
+	line := formatLogLine(time.Now(), "launcher", event, detail)
 	os.MkdirAll(l.P.Home, 0o755)
 	f, err := os.OpenFile(l.P.LogFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -214,31 +235,69 @@ const installHint = "\nBehind a university/company proxy? Check you can open htt
 // tidyUp (only when no other launcher runs, so nothing here is in use): finish interrupted deletions, delete
 // version folders that are not current/old/pending (interrupted installs without READY.json, D12, and
 // leftovers), record a v0.4.x installation in state.legacy.
+//
+// Under the state lock, so a GUI can't make a folder pending between the check and the delete (the folders are
+// only renamed to .deleting-* there; the slow delete happens after). A folder whose version a GUI is preparing
+// (it holds <home>/downloads/<v>/.lock) is skipped: a GUI started without this launcher (a source install, or
+// one left running after its launcher died) may be building it right now.
 func (l *Launcher) tidyUp() {
 	cleanTrash(l.P.Envs, l.P.Home)
-	st, err := l.P.updateState(func(s *State) {
+	lk, err := acquireLock(l.P.StateLock(), stateLockTimeout, nil)
+	if err != nil {
+		l.logEvent("state-error", err.Error())
+		return
+	}
+	var trash []string
+	st, err := l.P.updateStateLocked(func(s *State) {
 		if s.Legacy == "" {
 			s.Legacy = l.P.detectLegacy()
 		} else if l.P.detectLegacy() == "" {
 			s.Legacy = ""
 		}
 	})
+	if err == nil {
+		keep := map[string]bool{st.Current: true, st.Old: true, st.Pending: true}
+		entries, _ := os.ReadDir(l.P.Envs)
+		for _, e := range entries {
+			if !e.IsDir() || !validVersion(e.Name()) || keep[e.Name()] {
+				continue
+			}
+			if l.P.prepareLockHeld(e.Name()) {
+				l.logEvent("cleanup-skipped", e.Name()+" is being prepared by kerncount")
+				continue
+			}
+			if dst, err := moveToTrash(l.P.VersionDir(e.Name())); err != nil {
+				l.logEvent("cleanup-deferred", err.Error())
+			} else {
+				trash = append(trash, dst)
+				l.logEvent("cleanup", "removed unused version folder "+e.Name())
+			}
+		}
+	}
+	lk.release()
 	if err != nil {
 		l.logEvent("state-error", err.Error())
-		return
 	}
-	keep := map[string]bool{st.Current: true, st.Old: true, st.Pending: true}
-	entries, _ := os.ReadDir(l.P.Envs)
-	for _, e := range entries {
-		if !e.IsDir() || !validVersion(e.Name()) || keep[e.Name()] {
-			continue
-		}
-		if err := trashDir(l.P.VersionDir(e.Name())); err != nil {
-			l.logEvent("cleanup-deferred", err.Error())
-		} else {
-			l.logEvent("cleanup", "removed unused version folder "+e.Name())
-		}
+	for _, d := range trash {
+		os.RemoveAll(d) // leftovers (locked files) are retried by cleanTrash
 	}
+}
+
+// prepareLockHeld: a GUI holds <home>/downloads/<v>/.lock (it is preparing v). Same OS lock as state.lock.
+func (p Paths) prepareLockHeld(v string) bool {
+	path := p.PrepareLock(v)
+	if !exists(path) {
+		return false
+	}
+	lk, ok, err := tryLock(path)
+	if err != nil {
+		return true // can't tell: leave the folder alone
+	}
+	if !ok {
+		return true
+	}
+	lk.release()
+	return false
 }
 
 // beginStart: step 1 of "Who does what". Under the state lock: report a damaged state.json, switch to a READY
@@ -274,6 +333,8 @@ func (l *Launcher) beginStart() (State, error) {
 				st.Old = st.Current
 			}
 			st.Current, st.Pending = st.Pending, ""
+		case l.P.prepareLockHeld(st.Pending):
+			l.logEvent("pending-busy", st.Pending+" has no valid READY.json yet and is being prepared")
 		default:
 			l.logEvent("pending-ignored", st.Pending+" has no valid READY.json")
 			if err := trashDir(l.P.VersionDir(st.Pending)); err != nil {
@@ -345,7 +406,7 @@ func (l *Launcher) repair(v string) error {
 	}
 	defer lk.release()
 	requireStardist := false
-	if r, err := readReady(l.P.VersionDir(v)); err == nil && r.Selftest.Stardist != nil && *r.Selftest.Stardist {
+	if r, err := readReady(l.P.VersionDir(v)); err == nil && r.stardistPassed() {
 		requireStardist = true
 	}
 	l.logEvent("repair-start", v)

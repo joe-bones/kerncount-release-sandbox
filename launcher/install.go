@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -85,6 +86,9 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 		return l.uvErr
 	}
 	dir := l.P.VersionDir(v)
+	if l.P.prepareLockHeld(v) {
+		return fmt.Errorf("kerncount %s is being prepared in another kerncount window; close it, then try again", v)
+	}
 	if err := trashDir(dir); err != nil {
 		return fmt.Errorf("cannot replace the old installation: %w (close other kerncount windows, then try again)", err)
 	}
@@ -97,12 +101,13 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 		return err
 	}
 	l.logEvent("install-start", fmt.Sprintf("%s refresh=%v", v, refresh))
+	// --managed-python (contract amendment): never a system Python that happens to have the same version
 	l.printf("\n[1/5] uv python install %s\n", rel.Python)
-	if err := l.runUV("python", "install", rel.Python); err != nil {
+	if err := l.runUV("python", "install", "--managed-python", rel.Python); err != nil {
 		return err
 	}
 	l.printf("\n[2/5] uv venv\n")
-	if err := l.runUV("venv", "--python", rel.Python, dir); err != nil {
+	if err := l.runUV("venv", "--managed-python", "--python", rel.Python, dir); err != nil {
 		return err
 	}
 	py := pythonIn(dir)
@@ -155,6 +160,11 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 	return nil
 }
 
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
 func firstLine(s string) string {
 	sc := bufio.NewScanner(strings.NewReader(s))
 	for sc.Scan() {
@@ -165,12 +175,28 @@ func firstLine(s string) string {
 	return ""
 }
 
-// warnIfNoStardist: today's message when TensorFlow does not load (VC++ runtime on Windows).
+var stardistProbeTimeout = 5 * time.Minute
+
+// warnIfNoStardist (after a first install or a repair): today's message when TensorFlow does not load (VC++ runtime
+// on Windows). READY.json's selftest.stardist is true (required and passed) or null (not tested; finalize never
+// writes false), so unless it is true the launcher tries the import itself; nothing is recorded, the message is
+// shown at every install/repair where the import fails.
 func (l *Launcher) warnIfNoStardist(v string) {
-	r, err := readReady(l.P.VersionDir(v))
-	if err != nil || r.Selftest.Stardist == nil || *r.Selftest.Stardist {
+	dir := l.P.VersionDir(v)
+	r, err := readReady(dir)
+	if err != nil || r.stardistPassed() {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), stardistProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pythonIn(dir), "-P", "-c", "import tensorflow, stardist")
+	cmd.Env = withEnv(os.Environ(), map[string]string{"PYTHONIOENCODING": "utf-8"})
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		l.logEvent("stardist-ok", v)
+		return
+	}
+	l.logEvent("stardist-unavailable", v+": "+lastLine(string(out)))
 	l.printf("\nWARNING: TensorFlow does not load. kerncount still opens, and the 'classical' detector works\n")
 	l.printf("(Settings -> Finding nuclei -> Detector).\n")
 	if runtime.GOOS == "windows" {
