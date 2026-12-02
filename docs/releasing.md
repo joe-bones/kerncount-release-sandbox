@@ -1,0 +1,67 @@
+# Releasing kerncount
+
+Releases are built and published **only by CI** (`.github/workflows/release.yml`) from a pushed tag. Nobody
+uploads assets by hand: the in-app updater trusts `latest.json`, and `latest.json` is only correct when CI wrote
+it. Background: ADR 0005, `.scratch/auto-update/spec.md` (sections 7 and 8, decisions D7 and D13, "Contracts").
+
+## What a release contains
+
+| Asset | Made by |
+|---|---|
+| `kerncount-X.Y.Z-py3-none-any.whl`, `kerncount-X.Y.Z.tar.gz` | `uv build` |
+| `lock-windows-x86_64.txt`, `lock-macos-arm64.txt`, `lock-macos-x86_64.txt` | committed `locks/` (`scripts/lock.sh`) |
+| `latest.json` (schema `kerncount.release/1`), `SHA256SUMS` | `scripts/release_manifest.py build` |
+| `kerncount.exe`, `kerncount-mac.zip` | `launcher/build.sh` (`build-exe.yml`, called by `release.yml`) |
+
+`latest.json` carries the version, the results impact of this release and the impact **history** of every release
+since 0.5.0 (newest first), the release notes, `min_launcher`, the exact Python version (`PYTHON_VERSION` in
+`release.yml`) and the SHA-256 of the wheel and the three locks. Its fields are fixed by the spec's Contracts.
+
+## Steps for every release
+
+1. **Dependencies.** If `pyproject.toml` dependencies changed (or you want newer libraries: `sh scripts/lock.sh
+   --upgrade`), run `sh scripts/lock.sh` and commit `locks/`. CI (`locks.yml` on pull requests, and the release
+   check) fails when the locks are stale. Any version change of numpy / scipy / statsmodels / scikit-image /
+   TensorFlow / StarDist counts as **may change results**.
+2. **Version.** Set the same `X.Y.Z` in `pyproject.toml` (`version`) and `src/kerncount/__init__.py`
+   (`__version__`).
+3. **Changelog.** In `CHANGELOG.md`, the section `## X.Y.Z - YYYY-MM-DD` (the release date; `unreleased` is
+   accepted only for `-rc` tags) starting with `Results impact: none` or `Results impact: may change results` plus
+   one bullet per affected experiment type / readout. Format rules are at the top of `CHANGELOG.md`. Check locally:
+   `python scripts/release_manifest.py check --tag vX.Y.Z`.
+4. **Release candidate (recommended).** `git tag vX.Y.Z-rc1 && git push origin vX.Y.Z-rc1`. CI publishes a
+   **pre-release**, which `releases/latest` (and so the update check) ignores. Dry-run the updater against it with
+   `KERNCOUNT_UPDATE_URL=https://github.com/joe-bones/kerncount/releases/download/vX.Y.Z-rc1`.
+5. **Release.** Merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+What CI does for a tag `v*`:
+
+1. **check**: tag == `pyproject.toml` version == `__version__`; the changelog section exists, is dated and has a
+   valid `Results impact:` line; earlier sections since 0.5.0 are complete (they form the history); locks fresh.
+2. **build**: `uv build` (wheel + sdist).
+3. **smoke** on `windows-latest`, `macos-14` (Apple silicon) and `macos-15-intel` (Intel): `uv venv` with the exact
+   Python, `uv pip sync --require-hashes` the platform lock, the wheel with `--no-deps`, the import smoke test
+   (including TensorFlow and StarDist) and the fast pytest suite against the installed wheel.
+4. **regression**: the private regression dataset against the previous release's reference outputs (issue 04).
+   Skipped while the `REGRESSION_TOKEN` secret is not set.
+5. **launchers**: `build-exe.yml` (also runnable by hand from the Actions tab).
+6. **publish**: `latest.json` + `SHA256SUMS`, then `gh release create` as a draft with every asset, then publish
+   (`--prerelease` for `-rc` tags). Release notes = the changelog section.
+
+A failed step publishes nothing. Fix the cause, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d
+vX.Y.Z`) and tag again; never re-use a version number that was published.
+
+## One-off repository settings (manual, by the maintainer)
+
+These are not done by CI and must be set once in the GitHub web interface:
+
+1. **Immutable releases**: Settings → General → Releases → "Enable release immutability". After publishing, a
+   release's tag and assets cannot change, and GitHub records a release attestation. (CI uploads assets to a draft
+   first and publishes last, which immutability allows.)
+2. **Tag protection**: Settings → Rules → Rulesets → New tag ruleset, target `v*`, restrict creation, update and
+   deletion to the maintainer (bypass list), so only the maintainer can push release tags.
+3. **2FA** on the maintainer account.
+4. **Regression secret** (when issue 04 lands): Settings → Secrets and variables → Actions → `REGRESSION_TOKEN`, a
+   fine-grained read-only token for the private regression-data repository.
+5. Settings → Actions → General → Workflow permissions can stay "read"; `release.yml` asks for `contents: write`
+   only in its publish job.
