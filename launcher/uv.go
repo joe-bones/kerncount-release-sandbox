@@ -1,0 +1,213 @@
+package main
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// Pinned uv (https://github.com/astral-sh/uv/releases/tag/0.13.12). The SHA-256s are the release's own
+// <asset>.sha256 files. To bump: change all four constants together.
+const uvVersion = "0.13.12"
+
+var uvAssets = map[string]Asset{
+	"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"},
+	"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72"},
+	"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"},
+}
+
+func uvAssetURL(a Asset) string {
+	return "https://github.com/astral-sh/uv/releases/download/" + uvVersion + "/" + a.Name
+}
+
+// uvReportedVersion: "uv 0.13.12 (abc 2026-12-01)" -> "0.13.12"; "" if uv does not run.
+func uvReportedVersion(uv string) string {
+	out, err := exec.Command(uv, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	f := strings.Fields(string(out))
+	if len(f) < 2 {
+		return ""
+	}
+	return f[1]
+}
+
+// ensureUV: the pinned uv in <home>. Downloaded (and checksum-verified) when missing or another version, e.g. the
+// unpinned uv that v0.4.x put in the same place. If that fails, an existing uv (in <home>, next to the launcher,
+// or on PATH) is used with a warning, so a proxy problem does not block a working installation.
+func (l *Launcher) ensureUV() (string, error) {
+	dst := l.P.UV()
+	if uvReportedVersion(dst) == uvVersion {
+		return dst, nil
+	}
+	err := l.downloadUV(dst)
+	if err == nil && uvReportedVersion(dst) == uvVersion {
+		return dst, nil
+	}
+	if err == nil {
+		err = fmt.Errorf("downloaded uv does not run")
+	}
+	l.logEvent("uv-download-failed", err.Error())
+	name := filepath.Base(dst)
+	cands := []string{dst, filepath.Join(l.ExeDir, name)}
+	if p, lerr := exec.LookPath(name); lerr == nil {
+		cands = append(cands, p)
+	}
+	for _, c := range cands {
+		if v := uvReportedVersion(c); v != "" {
+			l.printf("WARNING: could not get uv %s (%v); using uv %s from %s\n", uvVersion, err, v, c)
+			return c, nil
+		}
+	}
+	a := uvAssets[runtime.GOOS+"/"+runtime.GOARCH]
+	return "", fmt.Errorf("could not download uv (%v). Download %s yourself, unpack it, and put %s next to kerncount",
+		err, uvAssetURL(a), name)
+}
+
+func (l *Launcher) downloadUV(dst string) error {
+	a, ok := uvAssets[runtime.GOOS+"/"+runtime.GOARCH]
+	if !ok {
+		return fmt.Errorf("no pinned uv for %s/%s; install uv yourself (https://docs.astral.sh/uv/)", runtime.GOOS, runtime.GOARCH)
+	}
+	if err := os.MkdirAll(l.P.Home, 0o755); err != nil {
+		return err
+	}
+	l.printf("Downloading uv %s (one file, ~20 MB)...\n", uvVersion)
+	archive := filepath.Join(l.P.Home, a.Name)
+	defer os.Remove(archive)
+	if err := l.download(uvAssetURL(a), archive); err != nil {
+		return err
+	}
+	if !fileMatches(archive, a.Sha256) {
+		return fmt.Errorf("uv download damaged (checksum mismatch)")
+	}
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		return err
+	}
+	name := filepath.Base(dst)
+	var r io.Reader
+	if strings.HasSuffix(a.Name, ".tar.gz") {
+		r, err = untarMember(data, name)
+	} else {
+		r, err = unzipMember(data, name)
+	}
+	if err != nil {
+		return err
+	}
+	// write next to it, then replace (an old uv.exe may be running: retry)
+	return writeStream(r, dst, 0o755)
+}
+
+func untarMember(data []byte, name string) (io.Reader, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("uv download is not a .tar.gz: %w", err)
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil, fmt.Errorf("%s not found in the uv download", name)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Base(h.Name) == name && h.Typeflag == tar.TypeReg {
+			b, err := io.ReadAll(tr)
+			return bytes.NewReader(b), err
+		}
+	}
+}
+
+func unzipMember(data []byte, name string) (io.Reader, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("uv download is not a zip: %w", err)
+	}
+	for _, f := range zr.File {
+		if filepath.Base(f.Name) == name {
+			rc, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			defer rc.Close()
+			b, err := io.ReadAll(rc)
+			return bytes.NewReader(b), err
+		}
+	}
+	return nil, fmt.Errorf("%s not found in the uv download", name)
+}
+
+// download: url -> dst (via dst.part). Go only honours proxy environment variables, so on failure the system's own
+// tools are tried (PowerShell uses the Windows proxy settings, curl the usual variables).
+func (l *Launcher) download(url, dst string) error {
+	if !strings.HasPrefix(url, "https://") && os.Getenv("KERNCOUNT_UPDATE_URL") == "" {
+		return fmt.Errorf("refusing a non-HTTPS download: %s", url)
+	}
+	err := httpGet(url, dst)
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(err.Error(), "HTTP 404") {
+		return err
+	}
+	l.printf("Direct download failed (%v); trying another way...\n", err)
+	part := dst + ".part"
+	os.Remove(part)
+	var dl *exec.Cmd
+	if runtime.GOOS == "windows" {
+		dl = exec.Command("powershell", "-NoProfile", "-Command",
+			fmt.Sprintf("[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile '%s'", url, part))
+	} else {
+		dl = exec.Command("curl", "-fsSL", "--proto", "=https", "-o", part, url)
+	}
+	dl.Stdout, dl.Stderr = l.Out, l.Out
+	if perr := dl.Run(); perr != nil {
+		os.Remove(part)
+		return err
+	}
+	return renameRetry(part, dst)
+}
+
+var httpTimeout = 10 * time.Minute
+
+func httpGet(url, dst string) error {
+	client := &http.Client{
+		Timeout: httpTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" && os.Getenv("KERNCOUNT_UPDATE_URL") == "" {
+				return fmt.Errorf("redirect to non-HTTPS %s refused", req.URL)
+			}
+			if len(via) > 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "kerncount-launcher/2")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return writeStream(resp.Body, dst, 0o644)
+}
