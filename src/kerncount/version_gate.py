@@ -57,7 +57,7 @@ def release_history(running: str | None = None, home: Path | None = None
         if rel and rel.history:
             found.update({e.version: e for e in rel.history})
             sources.append(label)
-    cached = update_check._cached_release(update_check.read_cache(home))
+    cached = update_check.cached_release(update_check.read_cache(home))
     if cached is not None and cached.history:
         found.update({e.version: e for e in cached.history})
         sources.append(update_check.CACHE_NAME)

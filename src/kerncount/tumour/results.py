@@ -121,7 +121,9 @@ def analyse(project_dir: Path, table: pd.DataFrame, settings: dict) -> list[str]
     # spec §6.3: results built by another kerncount version -> a `version` row (read before provenance.json is
     # replaced by this run's)
     changed_version = version_gate.check(out, details=False) if lock_log.results_lock(out) else None
-    prov = provenance.write(out, out, settings)  # spec D6: versions + effective settings, before any output
+    # spec D6: collected now, written only after every output exists, so a crash mid-run leaves the old
+    # provenance.json (and the version gate keeps applying) instead of stamping this version on old results.
+    prov = provenance.collect(out, settings)
     facs = factors(settings)
     focus = normalise_by(settings, facs)
     h, spec = lock(settings)
@@ -204,6 +206,7 @@ def analyse(project_dir: Path, table: pd.DataFrame, settings: dict) -> list[str]
     from . import qc  # ticket 06: flow table, sensitivity without flagged tumours, A-B hemisphere check
 
     written += qc.analyse(out, table, settings, facs, fams, report, h)
+    provenance.write_collected(out, prov)
     print("\n".join(x for x in lines if x.startswith(("Tumour statistics", "Readouts", "Levels without", "NOTE"))))
     return [str(out / "stats_long.csv"), str(out / "results.xlsx"), str(report), *written]
 

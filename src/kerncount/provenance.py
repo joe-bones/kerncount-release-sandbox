@@ -179,7 +179,11 @@ def collect(project_dir: Path | None, settings: dict | None = None) -> dict:
 
 def write(out: Path, project_dir: Path | None, settings: dict | None = None) -> dict:
     """Write <out>/provenance.json and return it."""
-    prov = collect(project_dir, settings)
+    return write_collected(out, collect(project_dir, settings))
+
+
+def write_collected(out: Path, prov: dict) -> dict:
+    """Write an already collected provenance to <out>/provenance.json (atomic) and return it."""
     from .fileio import atomic_write
 
     Path(out).mkdir(parents=True, exist_ok=True)

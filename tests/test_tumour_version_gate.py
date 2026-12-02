@@ -238,6 +238,29 @@ def test_the_run_logs_a_version_row_printed_in_the_report(tmp_path, home):
     assert lock_log.status(tmp_path, h)["locked"]
 
 
+def test_a_run_that_crashes_mid_way_keeps_the_old_provenance(tmp_path, home, monkeypatch):
+    """provenance.json is written last: a crash must not stamp the running version on the old results."""
+    import numpy as np
+
+    from kerncount import provenance
+    from kerncount.tumour import results
+    from test_tumour_stats import _settings, _vol_table
+
+    t = _vol_table(np.random.default_rng(10))
+    s = _settings(readouts=[{"name": "main_mass_volume", "column": "main_mass_volume_mm3",
+                             "role": "confirmatory"}], sensitivity_permutations=99)
+    results.analyse(tmp_path, t, s)
+    _prov(tmp_path, "0.5.0")
+
+    def boom(*a, **k):
+        raise RuntimeError("crash mid-run")
+
+    monkeypatch.setattr(results, "_excel", boom)
+    with pytest.raises(RuntimeError):
+        results.analyse(tmp_path, t, s)
+    assert provenance.read(tmp_path)["software"]["kerncount"] == "0.5.0"
+
+
 def test_record_version_without_an_unlock_says_so(tmp_path, home):
     from test_tumour_gui import _stats_long
 
