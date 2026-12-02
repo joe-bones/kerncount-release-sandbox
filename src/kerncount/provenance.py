@@ -182,6 +182,7 @@ def write(out: Path, project_dir: Path | None, settings: dict | None = None) -> 
     prov = collect(project_dir, settings)
     from .fileio import atomic_write
 
+    Path(out).mkdir(parents=True, exist_ok=True)
     atomic_write(Path(out) / FILE, json.dumps(prov, indent=2, ensure_ascii=False))
     return prov
 
