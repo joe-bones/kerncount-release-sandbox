@@ -115,12 +115,17 @@ def analyse(project_dir: Path, table: pd.DataFrame, settings: dict) -> list[str]
     from ..manifest import write_stats_long
 
     out = Path(project_dir)
+    from .. import version_gate
+    from . import lock_log  # ticket 10: a rebuild with another plan (and any unlock) is logged and reported
+
+    # spec §6.3: results built by another kerncount version -> a `version` row (read before provenance.json is
+    # replaced by this run's)
+    changed_version = version_gate.check(out, details=False) if lock_log.results_lock(out) else None
     prov = provenance.write(out, out, settings)  # spec D6: versions + effective settings, before any output
     facs = factors(settings)
     focus = normalise_by(settings, facs)
     h, spec = lock(settings)
-    from . import lock_log  # ticket 10: a rebuild with another plan (and any unlock) is logged and reported
-
+    lock_log.record_version(out, changed_version, h)
     lock_log.record_run(out, h)
     names = {f.name for f in facs}
     fams: list[Family] = []
