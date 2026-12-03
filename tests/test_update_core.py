@@ -588,6 +588,19 @@ def test_state_read_valid_bak_and_reconstruct(home):
     assert state.read_state(home / "empty", home / "noenvs").source == "empty"
 
 
+@pytest.mark.parametrize("bak_current", [None, "0.4.0"])
+def test_stale_bak_takes_current_from_the_version_folders(home, bak_current):
+    """Regression (issue 09): .bak is one write behind; a .bak whose current is null or not installed must not hide
+    the installed version (the launcher would delete it as unused). Same rule as the Go launcher's readState."""
+    envs = home / "versions"
+    write_ready(envs / "0.5.0")
+    (home / "state.json").write_bytes(b"\x00{not json")
+    (home / "state.json.bak").write_text(json.dumps({"schema": "kerncount.state/1", "current": bak_current,
+                                                     "pending": None, "old": None, "legacy": None}))
+    st = state.read_state(home, envs)
+    assert (st.source, st.current) == ("bak", "0.5.0")
+
+
 @pytest.mark.parametrize("bad", [
     {"schema": "kerncount.state/2", "current": "0.5.0"},
     {"schema": "kerncount.state/1", "current": "../../etc"},

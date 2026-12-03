@@ -49,7 +49,9 @@ func TestFirstInstallThenStart(t *testing.T) {
 		"kerncount.update.finalize", "kerncount.cli"})
 	cs := h.calls()
 	// --managed-python on both steps (contract amendment; the GUI's prepare does the same)
-	eqList(t, "python install", cs[0].Args, []string{"python", "install", "--managed-python", "3.12.8"})
+	// --no-bin --no-registry: nothing outside <home> (no python3.12 on the user's PATH, no Windows registry entry)
+	eqList(t, "python install", cs[0].Args,
+		[]string{"python", "install", "--managed-python", "--no-bin", "--no-registry", "3.12.8"})
 	eqList(t, "venv", cs[1].Args, []string{"venv", "--managed-python", "--python", "3.12.8", h.P.VersionDir("0.5.0")})
 	if !has(cs[2].Args, "--require-hashes") || has(cs[2].Args, "--refresh") ||
 		!strings.HasSuffix(cs[2].Args[len(cs[2].Args)-1], "lock-macos-arm64.txt") {
@@ -614,6 +616,29 @@ func TestGarbageStateFallsBackToBak(t *testing.T) {
 	}
 }
 
+// Regression (issue 09, found by the end-to-end test): .bak is one write behind, so right after a first install it
+// says current: null. A damaged state.json then made the launcher fall back to it, delete the installed (READY)
+// version as "unused" and reinstall it from scratch.
+func TestStaleBakDoesNotDeleteTheInstalledVersion(t *testing.T) {
+	for name, bak := range map[string]State{"current null": {}, "current gone": {Current: "0.4.0"}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.installFake("0.5.0", true)
+			os.WriteFile(h.P.StateFile()+".bak", bak.marshal(), 0o644)
+			os.WriteFile(h.P.StateFile(), []byte("\x00{not json"), 0o644)
+			st, source, _ := h.P.readState()
+			eq(t, "source", source, "state.json.bak")
+			eq(t, "current", st.Current, "0.5.0")
+			eq(t, "exit code", h.run(false), 0)
+			if n := len(h.uvCalls("venv")); n != 0 {
+				t.Fatalf("reinstalled (%d uv venv calls)", n)
+			}
+			eqList(t, "starts", versionsOf(h.guiStarts()), []string{"0.5.0"})
+			eq(t, "state rewritten", h.state().Current, "0.5.0")
+		})
+	}
+}
+
 func TestGarbageStateAndBakReconstructs(t *testing.T) {
 	h := newHarness(t)
 	h.installFake("0.5.0", true)
@@ -977,4 +1002,22 @@ func TestRealPinnedUVDownload(t *testing.T) {
 	}
 	eq(t, "path", uv, l.P.UV())
 	eq(t, "version", uvReportedVersion(uv), uvVersion)
+}
+
+// Regression (issue 09): a Mac launcher started without a terminal re-opens itself in Terminal, which drops the
+// environment. With a folder/release override set it must not, or the re-opened launcher would install into the
+// user's real kerncount folder (the end-to-end test starts the launcher without a terminal).
+func TestNoTerminalReopenWithOverrides(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	if !reopenInTerminal("darwin", false, env(nil)) {
+		t.Fatal("a Finder double-click must re-open in Terminal")
+	}
+	if reopenInTerminal("darwin", true, env(nil)) || reopenInTerminal("windows", false, env(nil)) {
+		t.Fatal("only on the Mac and only without a terminal")
+	}
+	for _, k := range []string{"KERNCOUNT_HOME", "KERNCOUNT_ENVS", "KERNCOUNT_UPDATE_URL"} {
+		if reopenInTerminal("darwin", false, env(map[string]string{k: "/tmp/x"})) {
+			t.Fatalf("%s set: re-opening in Terminal would lose it", k)
+		}
+	}
 }

@@ -112,12 +112,17 @@ def reconstruct(envs: Path | None = None) -> State:
 def read_state(home: Path | None = None, envs: Path | None = None) -> State:
     """state.json, else state.json.bak, else reconstruction. Never raises; `.source` says which was used."""
     home = Path(home or paths.home_dir())
+    envs = Path(envs or paths.envs_dir(home))
     for name, src in ((STATE_NAME, "state"), (STATE_NAME + ".bak", "bak")):
         st = _parse_state(read_json(home / name))
         if st is not None:
             st.source = src
+            if src == "bak" and (not st.current or read_ready(envs / st.current) is None):
+                # .bak is one write behind (after a first install it still says current: null): without a usable
+                # current, take it from the version folders as reconstruction does (= the Go launcher's readState)
+                st.current = reconstruct(envs).current or st.current
             return st
-    return reconstruct(envs or paths.envs_dir(home))
+    return reconstruct(envs)
 
 
 def _backup_and_write(path: Path, obj: dict, parse_fn) -> None:

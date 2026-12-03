@@ -26,3 +26,6 @@ launcher/app.zip
 
 # agent worktrees and local dev env
 .claude/worktrees/
+
+# end-to-end update test cache (pinned uv, Python archive, wheelhouse; tests/test_e2e_update.py)
+.cache/

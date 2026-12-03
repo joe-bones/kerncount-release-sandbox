@@ -77,7 +77,8 @@ def test_prepare_happy_path(env):
     assert json.loads((dl / "latest.json").read_text())["version"] == "0.5.1"
     assert not list(dl.glob("*.part"))
     calls = uv_calls(env.log)
-    assert calls[0] == ["python", "install", "--managed-python", "3.12.8"]  # never a system Python (amendment)
+    # never a system Python (amendment); nothing outside <home>: no python3.12 on PATH, no Windows registry entry
+    assert calls[0] == ["python", "install", "--managed-python", "--no-bin", "--no-registry", "3.12.8"]
     assert calls[1][:4] == ["venv", "--managed-python", "--python", "3.12.8"] and calls[1][4] == str(env.envs / "0.5.1")
     py = str(env.envs / "0.5.1" / "bin" / "python")
     assert calls[2][:5] == ["pip", "sync", "--python", py, "--require-hashes"] and "--refresh" not in calls[2]

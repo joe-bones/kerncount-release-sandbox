@@ -3,7 +3,8 @@
 The running version is never touched. Every failure before ``READY.json`` leaves only a folder that is deleted
 (here, and at the next start). Install sequence = Contracts steps 1-5 (identical in the Go launcher):
 
-1. ``uv python install --managed-python <python>``
+1. ``uv python install --managed-python --no-bin --no-registry <python>`` (nothing outside <home>: no python3.X on
+   the user's PATH, no Windows registry entry)
 2. ``uv venv --managed-python --python <python> <envs>/<X.Y.Z>``
 3. ``uv pip sync --python <py> --require-hashes [--refresh] <lock>``
 4. ``uv pip install --python <py> --no-deps [--reinstall --refresh] <wheel>``
@@ -435,7 +436,7 @@ def _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, 
 
     envs.mkdir(parents=True, exist_ok=True)
     ours["created"] = True  # from here on <envs>/<v> is this attempt's (prepare lock held, not in state.json)
-    step("python", [uv, "python", "install", "--managed-python", rel.python],
+    step("python", [uv, "python", "install", "--managed-python", "--no-bin", "--no-registry", rel.python],
          f"Python {rel.python} could not be installed. Check the internet connection; behind a proxy, ask IT.")
     step("venv", [uv, "venv", "--managed-python", "--python", rel.python, target], "The new environment could not be created.")
 
