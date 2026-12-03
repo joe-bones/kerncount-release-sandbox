@@ -376,7 +376,9 @@ func (h *harness) save() {
 
 func (h *harness) launcher() *Launcher {
 	return &Launcher{P: h.P, ExeDir: h.dir, Out: h.out, Bundle: h.bundle,
-		HealthTimeout: 3 * time.Second, HealthPoll: 20 * time.Millisecond}
+		// generous: a healthy fake GUI is this test binary re-executed, which can take seconds on a loaded machine
+		// or a Windows CI runner (antivirus scans each new process); 3 s flaked under load
+		HealthTimeout: 10 * time.Second, HealthPoll: 20 * time.Millisecond}
 }
 
 // installFake: a READY version folder, as a previous install or the GUI would leave it.
