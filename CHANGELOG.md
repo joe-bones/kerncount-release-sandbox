@@ -44,6 +44,8 @@ Results impact: may change results
   x86_64), `latest.json` and `SHA256SUMS` on every GitHub release.
 - Every release runs a fixed regression dataset through all pipelines; CI refuses to publish a release whose
   results differ from the previous release unless this changelog says it may change results.
+- A generation no longer crashes when, in a project with one n, a readout has values for only one condition
+  (e.g. a Ki-67 slice with few positive nuclei); the readout is reported as not testable.
 
 ## 0.4.1 - 2026-11-26
 
