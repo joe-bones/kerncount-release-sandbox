@@ -29,10 +29,14 @@ class ReleaseError(ValueError):
     """latest.json is unusable. str() is the reason (for update.log)."""
 
 
+MAX_SIZE = 2 ** 53 - 1  # largest `size` accepted (a JSON-safe integer; the Go launcher uses the same bound)
+
+
 @dataclass(frozen=True)
 class Asset:
     name: str
     sha256: str
+    size: int | None = None  # bytes; None = latest.json predates `size` (downloads then use net.MAX_ASSET_BYTES)
 
 
 @dataclass(frozen=True)
@@ -136,7 +140,10 @@ def parse_release(data) -> Release:
             raise ReleaseError(f"files.{key}.name {name!r} is not a plain file name")
         if not isinstance(sha, str) or not _HEX64.fullmatch(sha):
             raise ReleaseError(f"files.{key}.sha256 is not a SHA-256 hex digest")
-        out[key] = Asset(name, sha.lower())
+        size = f.get("size")  # optional (older manifests); null = absent
+        if size is not None and (not isinstance(size, int) or isinstance(size, bool) or not 0 <= size <= MAX_SIZE):
+            raise ReleaseError(f"files.{key}.size is not a byte count")
+        out[key] = Asset(name, sha.lower(), size)
     if "wheel" not in out:
         raise ReleaseError("files.wheel missing")
     names = [a.name for a in out.values()]
@@ -198,6 +205,12 @@ def asset_url(release: Release, name: str) -> str:
     return f"{releases_base()}/download/{release.tag}/{name}"
 
 
+def fetch_manifest(url: str, headers: dict | None = None) -> tuple[bytes, dict]:
+    """GET a latest.json: at most net.MAX_LATEST_BYTES, and ``Cache-Control: no-cache`` so a caching proxy
+    revalidates instead of serving an old copy (prior-art gap 5; the launcher does the same)."""
+    return net.fetch(url, max_bytes=net.MAX_LATEST_BYTES, headers={"Cache-Control": "no-cache", **(headers or {})})
+
+
 def fetch_latest(etag: str | None = None, last_modified: str | None = None):
     """(Release | None, headers). None = 304 Not Modified (use the cached release). Falls back to the REST API when
     the latest.json asset doesn't exist (404). Raises NetError / ReleaseError."""
@@ -207,7 +220,7 @@ def fetch_latest(etag: str | None = None, last_modified: str | None = None):
     if last_modified:
         hdrs["If-Modified-Since"] = last_modified
     try:
-        body, rh = net.fetch(latest_url(), headers=hdrs)
+        body, rh = fetch_manifest(latest_url(), hdrs)
     except net.NetError as e:
         if e.status == 304:
             return None, {}

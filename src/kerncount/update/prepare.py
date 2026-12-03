@@ -380,14 +380,15 @@ def _fetch_asset(rel, asset: release.Asset, dl: Path, progress, cancel) -> Path:
     if dest.is_file():
         progress("verify", detail=asset.name)
         try:
-            if net.sha256_file(dest, cancel) == asset.sha256:
+            if (asset.size is None or dest.stat().st_size == asset.size) and \
+                    net.sha256_file(dest, cancel) == asset.sha256:
                 return dest
         except OSError:
             pass
         dest.unlink(missing_ok=True)
     progress("download", 0, None, asset.name)
     try:
-        net.download(release.asset_url(rel, asset.name), dest, asset.sha256, cancel=cancel,
+        net.download(release.asset_url(rel, asset.name), dest, asset.sha256, size=asset.size, cancel=cancel,
                      on_progress=lambda d, t: progress("download", d, t, asset.name))
     except net.NetError as e:
         raise _Fail(str(e), e.detail, "download") from None

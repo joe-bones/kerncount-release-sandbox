@@ -484,6 +484,27 @@ def test_hold_blocks_auto_update_after_a_downgrade(env):
     assert u.last is None and s["banner"]["kind"] == "available" and "on purpose" in s["auto"]
 
 
+@posix_only
+def test_about_shows_published_and_flags_an_older_latest(env):
+    """A caching proxy serving an old latest.json is visible: About shows `published`, and a latest older than the
+    installed version is flagged (prior-art gap 5)."""
+    env.publish("0.5.0", history=env.hist(("0.5.0", "none")))
+    u = env.updater()  # installed 0.5.1
+    u.check_now(force=True)
+    _wait(u)
+    s = u.status()
+    assert s["latest"]["published"] == "2026-12-10" and s["latest_stale"] and not s["newer"]
+    env.publish("0.5.2")
+    u.check_now(force=True)
+    _wait(u)
+    assert not u.status()["latest_stale"]
+    d = env.updater(dev=True)  # a development build is never flagged
+    env.publish("0.5.0", history=env.hist(("0.5.0", "none")))
+    d.check_now(force=True)
+    _wait(d)
+    assert not d.status()["latest_stale"]
+
+
 def test_locked_projects_without_analysis_folder(tmp_path):
     assert gui_update.locked_projects(None, "0.5.2") == []
     assert gui_update.locked_projects(tmp_path / "nope", "0.5.2") == []

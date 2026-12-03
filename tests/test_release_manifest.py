@@ -198,12 +198,31 @@ def test_manifest_matches_contract(assets):
     assert m["notes_md"].startswith("Results impact:") and "a thing" in m["notes_md"]
     assert m["min_launcher"] == 2 and m["python"] == "3.12.16"
     assert m["files"] == {
-        "wheel": {"name": "kerncount-0.6.0-py3-none-any.whl", "sha256": _sha(b"wheel")},
-        "lock-windows-x86_64": {"name": "lock-windows-x86_64.txt", "sha256": _sha(b"lock windows-x86_64\n")},
-        "lock-macos-arm64": {"name": "lock-macos-arm64.txt", "sha256": _sha(b"lock macos-arm64\n")},
-        "lock-macos-x86_64": {"name": "lock-macos-x86_64.txt", "sha256": _sha(b"lock macos-x86_64\n")},
+        "wheel": {"name": "kerncount-0.6.0-py3-none-any.whl", "sha256": _sha(b"wheel"), "size": 5},
+        "lock-windows-x86_64": {"name": "lock-windows-x86_64.txt", "sha256": _sha(b"lock windows-x86_64\n"),
+                                "size": len(b"lock windows-x86_64\n")},
+        "lock-macos-arm64": {"name": "lock-macos-arm64.txt", "sha256": _sha(b"lock macos-arm64\n"),
+                             "size": len(b"lock macos-arm64\n")},
+        "lock-macos-x86_64": {"name": "lock-macos-x86_64.txt", "sha256": _sha(b"lock macos-x86_64\n"),
+                              "size": len(b"lock macos-x86_64\n")},
     }
     json.dumps(m)                                                      # serialisable as is
+
+
+def test_manifest_is_accepted_by_both_updaters(assets):
+    """What CI writes parses with the GUI's validator, sizes included (the launcher runs the same fixture cases)."""
+    from kerncount.update import release
+
+    m = rm.build_manifest("v0.6.0", rm.parse_changelog(CHANGELOG), assets, "3.12.16", published="2027-01-05")
+    rel = release.parse_release(json.dumps(m))
+    assert rel.wheel.size == 5 and rel.published == "2027-01-05"
+
+
+def test_sums_rejects_a_size_mismatch(assets):
+    m = rm.build_manifest("v0.6.0", rm.parse_changelog(CHANGELOG), assets, "3.12.16", published="2027-01-05")
+    m["files"]["wheel"]["size"] = 6
+    (assets / "latest.json").write_text(json.dumps(m), encoding="utf-8")
+    assert any("bytes latest.json says" in p for p in rm.verify_assets(assets))
 
 
 def test_history_newest_first_from_0_5_0(assets):

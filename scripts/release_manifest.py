@@ -13,7 +13,9 @@
         after the launchers (built from that latest.json) were added: re-checks every file listed in
         release/latest.json against its SHA-256, then rewrites release/SHA256SUMS over every file in release/.
 
-`latest.json` is consumed by the GUI's update check; its shape is fixed by the spec's Contracts section.
+`latest.json` is consumed by the GUI's update check; its shape is fixed by the spec's Contracts section. Every entry
+of `files` carries `name`, `sha256` and `size` (bytes; clients refuse to read more than that). `published`
+(YYYY-MM-DD) is shown in the GUI's About page, so a proxy serving an old copy is visible.
 """
 from __future__ import annotations
 
@@ -216,7 +218,7 @@ def build_manifest(tag: str, sections: dict[str, Section], assets: Path, python:
     for key, path in entries.items():
         if not path.is_file():
             raise ReleaseError(f"missing release asset {path.name} in {assets}")
-        files[key] = {"name": _plain_name(path.name), "sha256": sha256_file(path)}
+        files[key] = {"name": _plain_name(path.name), "sha256": sha256_file(path), "size": path.stat().st_size}
 
     history = []
     for v, s in sections.items():
@@ -243,7 +245,7 @@ def sha256sums(assets: Path) -> str:
 
 
 def verify_assets(assets: Path) -> list[str]:
-    """Problems with assets/latest.json: every file it lists must be present with that SHA-256."""
+    """Problems with assets/latest.json: every file it lists must be present with that SHA-256 (and size)."""
     try:
         manifest = json.loads((assets / "latest.json").read_text(encoding="utf-8"))
         files = manifest["files"]
@@ -256,6 +258,8 @@ def verify_assets(assets: Path) -> list[str]:
             problems.append(f"{key}: {f['name']} missing")
         elif sha256_file(path) != f["sha256"]:
             problems.append(f"{key}: {f['name']} does not match latest.json")
+        elif "size" in f and path.stat().st_size != f["size"]:
+            problems.append(f"{key}: {f['name']} is not the {f['size']} bytes latest.json says")
     return problems
 
 

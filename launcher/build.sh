@@ -37,6 +37,8 @@ for key in ["wheel", "lock-windows-x86_64", "lock-macos-arm64", "lock-macos-x86_
     data = (src / f["name"]).read_bytes()
     if hashlib.sha256(data).hexdigest() != f["sha256"]:
         sys.exit(f"{f['name']}: SHA-256 does not match latest.json")
+    if "size" in f and len(data) != f["size"]:
+        sys.exit(f"{f['name']}: size does not match latest.json")
     shutil.copy2(src / f["name"], dst / f["name"])
 print(f"bundle: kerncount {rel['version']}, Python {rel['python']}")
 EOF
@@ -87,7 +89,8 @@ import datetime, hashlib, json, sys
 from pathlib import Path
 bundle, version, python = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 def entry(name):
-    return {"name": name, "sha256": hashlib.sha256((bundle / name).read_bytes()).hexdigest()}
+    data = (bundle / name).read_bytes()
+    return {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
 wheels = sorted(bundle.glob("kerncount-*.whl"))
 if len(wheels) != 1:
     sys.exit(f"expected one wheel in {bundle}, found {len(wheels)}")

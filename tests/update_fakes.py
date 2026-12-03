@@ -72,10 +72,10 @@ def make_release(folder: Path, version: str, *, impact: str = "none", history=No
     wheel = wheel if wheel is not None else f"fake wheel {version}".encode() * 50
     wname = f"kerncount-{version}-py3-none-any.whl"
     (tagdir / wname).write_bytes(wheel)
-    files = {"wheel": {"name": wname, "sha256": sha(wheel)}}
+    files = {"wheel": {"name": wname, "sha256": sha(wheel), "size": len(wheel)}}
     for p in PLATFORMS:
         (tagdir / f"lock-{p}.txt").write_bytes(lock)
-        files[f"lock-{p}"] = {"name": f"lock-{p}.txt", "sha256": sha(lock)}
+        files[f"lock-{p}"] = {"name": f"lock-{p}.txt", "sha256": sha(lock), "size": len(lock)}
     if history is None:
         history = [{"version": version, "published": "2026-12-10", "results_impact": impact,
                     "results_impact_detail": []}]

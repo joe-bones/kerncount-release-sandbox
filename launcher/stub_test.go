@@ -313,7 +313,8 @@ func fakeRelease(v string) (fstest.MapFS, *Release) {
 		if strings.HasSuffix(name, ".whl") {
 			key = "wheel"
 		}
-		rel.Files[key] = Asset{Name: name, Sha256: hex.EncodeToString(sum[:])}
+		size := int64(len(data))
+		rel.Files[key] = Asset{Name: name, Sha256: hex.EncodeToString(sum[:]), Size: &size}
 		fsys[name] = &fstest.MapFile{Data: data}
 	}
 	b, _ := json.Marshal(map[string]any{"schema": rel.Schema, "version": v, "tag": rel.Tag, "python": rel.Python,

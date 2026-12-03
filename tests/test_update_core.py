@@ -347,6 +347,87 @@ def test_download_replaces_stale_part_and_cancels(server, tmp_path):
     assert not (tmp_path / "g.bin.part").exists() and not (tmp_path / "g.bin").exists()
 
 
+def _stream(body: bytes, announce: int | None = None):
+    """A route that streams `body` without Content-Length (or announcing `announce` bytes), recording how much of it
+    the client actually took."""
+    sent = {"n": 0}
+
+    def h(handler):
+        handler.send_response(200)
+        if announce is not None:
+            handler.send_header("Content-Length", str(announce))
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        try:
+            for i in range(0, len(body), 4096):
+                handler.wfile.write(body[i:i + 4096])
+                handler.wfile.flush()
+                sent["n"] = i + 4096
+        except OSError:
+            pass  # the client hung up (it refused to read more)
+        handler.close_connection = True
+
+    return h, sent
+
+
+def test_download_never_reads_beyond_declared_size(server, tmp_path):
+    body = b"y" * 10_000
+    server.routes["/rel/exact.whl"] = (200, {}, body)
+    net.download(f"{server.base}/rel/exact.whl", tmp_path / "exact.whl", sha(body), size=len(body))
+    assert (tmp_path / "exact.whl").read_bytes() == body
+
+    # more than declared, not announced: stops one byte past the size, nothing kept
+    route, _ = _stream(b"z" * 5_000_000)
+    server.routes["/rel/endless.whl"] = route
+    dest = tmp_path / "endless.whl"
+    with pytest.raises(net.NetError, match="unexpectedly large"):
+        net.download(f"{server.base}/rel/endless.whl", dest, sha(body), size=len(body))
+    assert not dest.exists() and not dest.with_name("endless.whl.part").exists()
+
+    # announced as larger than declared: refused before reading
+    server.routes["/rel/big.whl"] = (200, {"Content-Length": "20000"}, b"q" * 20_000)
+    with pytest.raises(net.NetError, match="unexpectedly large"):
+        net.download(f"{server.base}/rel/big.whl", tmp_path / "big.whl", sha(body), size=len(body))
+
+    # shorter than declared (but complete per Content-Length): wrong size
+    server.routes["/rel/short.whl"] = (200, {}, body[:-1])
+    with pytest.raises(net.NetError, match="wrong size"):
+        net.download(f"{server.base}/rel/short.whl", tmp_path / "short.whl", sha(body[:-1]), size=len(body))
+    assert not (tmp_path / "short.whl").exists()
+
+
+def test_download_without_size_uses_the_global_cap(server, tmp_path):
+    route, _ = _stream(b"z" * 300_000)
+    server.routes["/rel/nosize.whl"] = route
+    with pytest.raises(net.NetError, match="unexpectedly large"):
+        net.download(f"{server.base}/rel/nosize.whl", tmp_path / "n.whl", "0" * 64, max_bytes=100_000)
+    assert net.MAX_ASSET_BYTES == 1 << 30 and net.MAX_LATEST_BYTES == 1 << 20
+
+
+def test_latest_json_is_capped_and_not_cached(server):
+    seen = {}
+
+    def h(handler):
+        seen.update({k.lower(): v for k, v in handler.headers.items()})
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(net.MAX_LATEST_BYTES + 1))
+        handler.end_headers()
+        handler.wfile.write(b" " * (net.MAX_LATEST_BYTES + 1))
+
+    server.routes[LATEST] = h
+    with pytest.raises(net.NetError, match="unexpectedly large"):
+        release.fetch_latest()
+    assert seen["cache-control"] == "no-cache"
+
+
+def test_release_sizes_parsed(server):
+    doc = make_release(server.root / "rel", "0.5.0")
+    rel, _ = release.fetch_latest()
+    assert rel.wheel.size == doc["files"]["wheel"]["size"] > 0
+    raw = dict(doc, files={k: {"name": v["name"], "sha256": v["sha256"]} for k, v in doc["files"].items()})
+    assert release.parse_release(json.dumps(raw)).wheel.size is None  # older manifests: tolerated
+
+
 # ---------------------------------------------------------------- daily check + cache
 
 def test_check_daily_cache_and_force(home, server):
