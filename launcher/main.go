@@ -43,7 +43,7 @@ func main() {
 func run() int {
 	exe, _ := os.Executable()
 	exe, _ = filepath.EvalSymlinks(exe)
-	if runtime.GOOS == "darwin" && !isTerminal() {
+	if reopenInTerminal(runtime.GOOS, isTerminal(), os.Getenv) {
 		// started from Finder: show progress and keep a window to close, as on Windows
 		if err := exec.Command("/usr/bin/open", "-a", "Terminal", exe).Run(); err == nil {
 			return -1
@@ -72,6 +72,22 @@ func run() int {
 		return 1
 	}
 	return newLauncher(p, exeDir, guiArgs, os.Stdout).Run(reinstall)
+}
+
+// reopenInTerminal: on the Mac, a launcher without a terminal (double-click in Finder) re-opens itself in
+// Terminal. Not when a folder or release override is set (KERNCOUNT_HOME, KERNCOUNT_ENVS, KERNCOUNT_UPDATE_URL):
+// `open -a Terminal` does not pass the environment on, so the re-opened launcher would silently work on the real
+// kerncount folder instead of the overridden one (tests, the end-to-end test, a developer's throw-away folder).
+func reopenInTerminal(goos string, terminal bool, getenv func(string) string) bool {
+	if goos != "darwin" || terminal {
+		return false
+	}
+	for _, k := range []string{"KERNCOUNT_HOME", "KERNCOUNT_ENVS", updateURLEnv} {
+		if strings.TrimSpace(getenv(k)) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // isTerminal: started from a terminal window? Finder gives /dev/null as stdin, which is also a character
