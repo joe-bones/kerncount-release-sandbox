@@ -59,6 +59,17 @@ What CI does for a tag `v*`:
 A failed step publishes nothing. Fix the cause, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d
 vX.Y.Z`) and tag again; never re-use a version number that was published.
 
+## End-to-end update test
+
+`.github/workflows/e2e.yml` (pull requests, pushes to `updater`/`main`, by hand) runs `tests/test_e2e_update.py` on
+`windows-latest`, `macos-latest` and `macos-15-intel`: the real launcher binary, GUI, uv and managed Python install
+a fake 0.0.1 and update to 0.0.2 from a local `http.server`, plus the failure paths (corrupted wheel, failed
+finalize, crash at start -> rollback, both versions broken -> repair, "may change results", skipped-release
+impact, offline, restart refused, damaged `state.json`). It uses a self-test-sized lock (numpy, scipy, pandas,
+scikit-image, statsmodels, pillow at the committed locks' versions) from a local wheelhouse, not TensorFlow. Locally:
+`uv run --extra test pytest -m slow tests/test_e2e_update.py` (Go needed; network once for the cache in
+`.cache/e2e`, or `KERNCOUNT_E2E_CACHE`).
+
 ## One-off repository settings (manual, by the maintainer)
 
 These are not done by CI and must be set once in the GitHub web interface:
