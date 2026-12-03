@@ -83,7 +83,10 @@ def _pinned_uv() -> tuple[str, dict[str, tuple[str, str]]]:
     """uvVersion and uvAssets from launcher/uv.go (the launcher downloads exactly that)."""
     src = (ROOT / "launcher" / "uv.go").read_text("utf-8")
     version = re.search(r'const uvVersion = "([^"]+)"', src)[1]
-    assets = {k: (n, s) for k, n, s in re.findall(r'"([a-z]+/[a-z0-9]+)":\s*\{"([^"]+)", "([0-9a-f]{64})"\}', src)}
+    assets = {k: (n, s) for k, n, s in re.findall(
+        r'"([a-z]+/[a-z0-9]+)":\s*\{(?:Name:\s*)?"([^"]+)",\s*(?:Sha256:\s*)?"([0-9a-f]{64})"', src)}
+    # a parse failure must fail loudly: skipping here would turn every scenario into a silent green skip on CI
+    assert {"darwin/arm64", "darwin/amd64", "windows/amd64"} <= assets.keys(), f"cannot read uvAssets: {assets}"
     return version, assets
 
 
