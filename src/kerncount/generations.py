@@ -61,7 +61,8 @@ Prism import: *_prism*.csv are Column tables (one column per treatment). In Pris
 File > Import, or open the CSV and paste into a Column table.
 
 Statistics (details: docs/statistics.md). Every control group (reference + normalise_to) gets its own tests.
-Within one n, fields are technical replicates (descriptive only): Dunnett vs each control.
+Within one n, fields are technical replicates (descriptive only): Dunnett vs each control (scipy's
+randomised p-value integration with a fixed seed, {dunnett_seed}, so p-values are identical between runs).
 Across n, each n is one biological replicate.
   Model unit: {unit_text}
   Primary test ({primary_test}): {primary_text}
@@ -91,6 +92,15 @@ STARS_LEGEND = "* p<0.05  ** p<0.01  *** p<0.001  **** p<0.0001; no mark = not s
 
 def _slug(s: str) -> str:
     return re.sub(r"[^\w.\-]+", "_", s).strip("_")
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    """A CSV this build wrote itself; an empty file (a table without rows or columns) is an empty DataFrame
+    instead of pandas' EmptyDataError, so a sparse readout never crashes the generation."""
+    try:
+        return pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame()
 
 
 def _autosize(writer: pd.ExcelWriter):
@@ -528,13 +538,13 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
                 continue
             st = analysis.per_n(vals, m, met.label, n, nd, settings)
             per_n_stats.setdefault(m, []).append(st)
-            summ = pd.read_csv(nd / f"{m}_summary.csv")
+            summ = _read_table(nd / f"{m}_summary.csv")
             per_n_summ.setdefault(m, []).append(summ)
             long_rows += manifest.rows_classical(st, "n", m, n, summ.set_index("treatment")["mean"], met.unit,
                                                  line_of_n.get(n) or None)
             if (nd / f"{m}_twoway_anova.csv").exists():
-                long_rows += manifest.rows_twoway(pd.read_csv(nd / f"{m}_twoway_pairs.csv"),
-                                                  pd.read_csv(nd / f"{m}_twoway_anova.csv"), "n", m, n, met.unit,
+                long_rows += manifest.rows_twoway(_read_table(nd / f"{m}_twoway_pairs.csv"),
+                                                  _read_table(nd / f"{m}_twoway_anova.csv"), "n", m, n, met.unit,
                                                   line_of_n.get(n) or None)
             sub = vals[vals["n"] == n]
             order_n = analysis.treatment_order(sub["treatment"], a["treatment_order"])
@@ -610,8 +620,8 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
             all_summ[key(m)], all_stats[key(m)] = summ, st
             long_rows += manifest.rows_classical(st, "all_n", m, None, means, met.unit, line)
             if (ad / f"{m}_twoway_anova.csv").exists():
-                long_rows += manifest.rows_twoway(pd.read_csv(ad / f"{m}_twoway_pairs.csv"),
-                                                  pd.read_csv(ad / f"{m}_twoway_anova.csv"), "all_n", m, None,
+                long_rows += manifest.rows_twoway(_read_table(ad / f"{m}_twoway_pairs.csv"),
+                                                  _read_table(ad / f"{m}_twoway_anova.csv"), "all_n", m, None,
                                                   met.unit, line)
             try:
                 _write_model_outputs(res, m, met, ad, ncol, cfg, main_ref, star_source, where)
@@ -677,7 +687,8 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
         f"previous generation + manual values from column {gen['source']} of counts.csv ({gen['changes']} cells)"
     unit = cfg_all.unit
     (out / "README.txt").write_text(README.format(
-        name=gen["name"], source_text=src, built=f"{datetime.now():%Y-%m-%d %H:%M}", primary_test=cfg_all.primary_test,
+        name=gen["name"], dunnett_seed=analysis.DUNNETT_SEED, source_text=src,
+        built=f"{datetime.now():%Y-%m-%d %H:%M}", primary_test=cfg_all.primary_test,
         primary_text=PRIMARY_TEXT[cfg_all.primary_test], unit_text=UNIT_TEXT[unit],
         line_text=(" (one sub-folder per cell line: " + ", ".join(b[1].name for b in blocks) + ")") if len(blocks) > 1 else "",
         extra_notes=("\nNotes\n" + "\n".join(f"  - {x}" for x in notes) + "\n") if notes else "",
@@ -740,7 +751,8 @@ def _excel(out, gen, t, used_cols, a, cfg, reg, metrics_live, all_summ, all_stat
                  f"Primary test (drives the stars): {cfg.primary_test}; main claim: vs {cfg.primary_ref}",
                  f"Model unit: {UNIT_TEXT[unit]}",
                  "Estimands: " + "; ".join(f"{m}: {metrics_mod.estimand(met, unit)}" for m, met in metrics_live.items()),
-                 "Within-n stats treat fields as technical replicates (descriptive); Dunnett vs each control.",
+                 "Within-n stats treat fields as technical replicates (descriptive); Dunnett vs each control "
+                 f"(p-values by randomised integration with fixed seed {analysis.DUNNETT_SEED}).",
                  "All-n stats: each n = one biological replicate.",
                  "  Mixed model (sheets 'Model - ...'): wells in n (or fields, see model unit); log scale for counts and "
                  "intensities (results as ratios of means), logit for fractions (headline = difference in percentage "
@@ -799,7 +811,7 @@ def _excel(out, gen, t, used_cols, a, cfg, reg, metrics_live, all_summ, all_stat
                     m = f.name[: -len("_twoway_anova.csv")]
                     g = f.with_name(f"{m}_twoway_{kind}.csv")
                     if g.exists():
-                        tab = pd.read_csv(g)
+                        tab = _read_table(g)
                         tab.insert(0, "metric", m)
                         if level == "per n":
                             tab.insert(0, "n", f.parent.name)

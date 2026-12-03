@@ -362,7 +362,7 @@ def input_state(prj: Project, img_table: pd.DataFrame, design_table: pd.DataFram
     cp = prj.path / "intensity" / "cutoffs.csv"
     if icols and cp.exists():
         try:
-            for r in pd.read_csv(cp).itertuples():
+            for r in pd.read_csv(cp, sep=getattr(prj, "delim", ",")).itertuples():
                 cut.append(dict(n=str(r.n), channel=str(r.channel), measure=str(r.measure), rule=str(r.rule),
                                 value=round(float(r.value), 3)))
         except Exception:  # noqa: BLE001 - a summary only

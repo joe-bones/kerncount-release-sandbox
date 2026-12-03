@@ -236,7 +236,7 @@ def test_a_perturbed_setting_produces_a_readable_diff(tumour_runs):
 
 @pytest.mark.slow
 def test_every_pipeline_is_deterministic_on_the_full_synthetic_dataset(tmp_path):
-    """All three cases (cell count, Ki-67 intensity, tumour) twice; includes the seeded Dunnett p-values."""
+    """All three cases (cell count, Ki-67 intensity, tumour) twice; includes the Dunnett p-values (seeded by kerncount itself)."""
     ds = make_dataset(tmp_path / "dataset")
     names = reg.run(ds, tmp_path / "a")
     reg.run(ds, tmp_path / "b")

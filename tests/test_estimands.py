@@ -528,3 +528,23 @@ def test_manifest_lists_every_file_with_new_outputs(tmp_path):
     assert man["estimands"]["readout_frac_x"]["headline"] == "pp_difference"
     sl = pd.read_csv(out / "stats_long.csv")
     assert list(sl.columns) == manifest.STATS_LONG_COLUMNS
+
+
+def test_one_n_readout_with_values_in_only_one_condition_is_not_testable(tmp_path):
+    """Single-n Ki-67 slice with few positive nuclei: a readout has values for one condition only. The all-n two-way
+    placeholder used to write an empty *_twoway_pairs.csv and pd.read_csv raised EmptyDataError."""
+    rng = np.random.default_rng(11)
+    tab = _gen_table(rng, ns=("n1",))
+    frac = np.where(tab["treatment"] == "Control", rng.uniform(0.05, 0.3, len(tab)), np.nan)
+    out, _ = _build(tmp_path, tab, img_extra={"readout_frac_x": frac})
+    pairs = pd.read_csv(out / "all_n" / "readout_frac_x_twoway_pairs.csv")
+    assert len(pairs) == 0 and {"comparison", "p_adj", "note"} <= set(pairs.columns)
+    sl = pd.read_csv(out / "stats_long.csv")
+    fx = sl[(sl["metric"] == "readout_frac_x") & (sl["level"] == "all_n")]
+    assert len(fx) and fx["p_adj"].isna().all()
+
+
+def test_generation_reads_an_empty_table_it_wrote_as_empty(tmp_path):
+    p = tmp_path / "x_twoway_pairs.csv"
+    pd.DataFrame().to_csv(p, index=False)  # what an empty DataFrame writes: no header, no rows
+    assert generations._read_table(p).empty

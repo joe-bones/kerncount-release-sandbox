@@ -36,12 +36,16 @@ Results impact: may change results
   have had other numpy / scipy / statsmodels / scikit-image / TensorFlow / StarDist versions
 - all experiment types on Intel Macs: TensorFlow 2.16.2 with numpy 1.26 (the last TensorFlow with Intel Mac
   builds), so StarDist detections can differ from Apple silicon and Windows
+- all experiment types: Dunnett p-values (within one n) are now computed with a fixed seed, so they are identical
+  between runs (they could differ by about 0.001 before)
 
 ### What's new
 - Releases are built by CI: a wheel, hashed per-platform dependency locks (Windows x86_64, macOS arm64, macOS
   x86_64), `latest.json` and `SHA256SUMS` on every GitHub release.
 - Every release runs a fixed regression dataset through all pipelines; CI refuses to publish a release whose
   results differ from the previous release unless this changelog says it may change results.
+- A generation no longer crashes when, in a project with one n, a readout has values for only one condition
+  (e.g. a Ki-67 slice with few positive nuclei); the readout is reported as not testable.
 
 ## 0.4.1 - 2026-11-26
 

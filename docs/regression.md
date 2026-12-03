@@ -58,9 +58,8 @@ normalised (format `kerncount.regression/1`):
 - rows are sorted (text columns first, numbers numerically), so file-system order never matters.
 
 Not compared: images, PDFs, JSON, workbooks, `_work/` caches, and the tumour blinding files `review_key.csv` and
-`review/` (their codes are random by design). kerncount calls `scipy.stats.dunnett` without a seed, and its
-p-values come from randomised integration (they jitter by ~1e-3 between two runs), so the gate seeds it
-(`DUNNETT_SEED`).
+`review/` (their codes are random by design). The Dunnett p-values come from randomised integration in
+`scipy.stats.dunnett`; kerncount seeds every call (`analysis.DUNNETT_SEED`), so they are identical between runs.
 
 `scripts/regression.py compare REFERENCE NEW` treats two values as equal when the text matches or both are
 numbers with `|a - b| <= 1e-5 · max(|a|, |b|) + 1e-9` (`RTOL`, `ATOL`). Otherwise it exits 1 and lists each
