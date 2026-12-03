@@ -36,6 +36,8 @@ since 0.5.0 (newest first), the release notes, `min_launcher`, the exact Python 
    also into `mirror/latest/download/`, then `python -m http.server -d mirror -b 127.0.0.1 8000` and start
    kerncount with `KERNCOUNT_UPDATE_URL=http://127.0.0.1:8000` (plain http is accepted on loopback only).
 5. **Release.** Merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+6. **Regression reference.** Commit the release run's `regression-outputs` artifact to `kerncount-regression` as
+   `references/X.Y.Z/` (`docs/regression.md`), so the next release is compared with this one.
 
 What CI does for a tag `v*`:
 
@@ -45,8 +47,12 @@ What CI does for a tag `v*`:
 3. **smoke** on `windows-latest`, `macos-14` (Apple silicon) and `macos-15-intel` (Intel): `uv venv
    --managed-python` with the exact Python, `uv pip sync --require-hashes` the platform lock, the wheel with `--no-deps`, the import smoke test
    (including TensorFlow and StarDist) and the fast pytest suite against the installed wheel.
-4. **regression**: the private regression dataset against the previous release's reference outputs (issue 04).
-   Skipped while the `REGRESSION_TOKEN` secret is not set.
+4. **regression** (`regression.yml`, on `macos-14` with the macOS arm64 lock): the private regression dataset
+   through every pipeline, compared with the previous release's reference outputs (`scripts/regression.py gate`).
+   Outputs differ and the changelog says `Results impact: none` → fail; differ and `may change results` → pass.
+   The new outputs are uploaded as the `regression-outputs` artifact; commit them to the regression repository
+   as `references/X.Y.Z/` after the release. Passes with a warning (compares nothing) while the
+   `REGRESSION_TOKEN` secret is not set. Details, dataset layout: `docs/regression.md`.
 5. **manifest**: `latest.json` from the built wheel + committed locks (`release_manifest.py build`), uploaded with
    them as the `release-assets` artifact.
 6. **launchers**: `build-exe.yml` with that artifact (`KERNCOUNT_RELEASE_DIR=release`), so the launchers embed the
@@ -69,7 +75,7 @@ These are not done by CI and must be set once in the GitHub web interface:
 2. **Tag protection**: Settings → Rules → Rulesets → New tag ruleset, target `v*`, restrict creation, update and
    deletion to the maintainer (bypass list), so only the maintainer can push release tags.
 3. **2FA** on the maintainer account.
-4. **Regression secret** (when issue 04 lands): Settings → Secrets and variables → Actions → `REGRESSION_TOKEN`, a
-   fine-grained read-only token for the private regression-data repository.
+4. **Regression secret**: Settings → Secrets and variables → Actions → `REGRESSION_TOKEN`, a fine-grained token
+   with read-only "Contents" access to `joe-bones/kerncount-regression` only (layout: `docs/regression.md`).
 5. Settings → Actions → General → Workflow permissions can stay "read"; `release.yml` asks for `contents: write`
    only in its publish job.

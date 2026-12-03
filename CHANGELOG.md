@@ -40,6 +40,8 @@ Results impact: may change results
 ### What's new
 - Releases are built by CI: a wheel, hashed per-platform dependency locks (Windows x86_64, macOS arm64, macOS
   x86_64), `latest.json` and `SHA256SUMS` on every GitHub release.
+- Every release runs a fixed regression dataset through all pipelines; CI refuses to publish a release whose
+  results differ from the previous release unless this changelog says it may change results.
 
 ## 0.4.1 - 2026-11-26
 
