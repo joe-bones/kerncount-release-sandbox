@@ -616,6 +616,29 @@ func TestGarbageStateFallsBackToBak(t *testing.T) {
 	}
 }
 
+// Regression (issue 09, found by the end-to-end test): .bak is one write behind, so right after a first install it
+// says current: null. A damaged state.json then made the launcher fall back to it, delete the installed (READY)
+// version as "unused" and reinstall it from scratch.
+func TestStaleBakDoesNotDeleteTheInstalledVersion(t *testing.T) {
+	for name, bak := range map[string]State{"current null": {}, "current gone": {Current: "0.4.0"}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.installFake("0.5.0", true)
+			os.WriteFile(h.P.StateFile()+".bak", bak.marshal(), 0o644)
+			os.WriteFile(h.P.StateFile(), []byte("\x00{not json"), 0o644)
+			st, source, _ := h.P.readState()
+			eq(t, "source", source, "state.json.bak")
+			eq(t, "current", st.Current, "0.5.0")
+			eq(t, "exit code", h.run(false), 0)
+			if n := len(h.uvCalls("venv")); n != 0 {
+				t.Fatalf("reinstalled (%d uv venv calls)", n)
+			}
+			eqList(t, "starts", versionsOf(h.guiStarts()), []string{"0.5.0"})
+			eq(t, "state rewritten", h.state().Current, "0.5.0")
+		})
+	}
+}
+
 func TestGarbageStateAndBakReconstructs(t *testing.T) {
 	h := newHarness(t)
 	h.installFake("0.5.0", true)

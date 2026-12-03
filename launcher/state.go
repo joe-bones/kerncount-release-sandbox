@@ -112,6 +112,15 @@ func (p Paths) readState() (s State, source string, problems []string) {
 		if name == p.StateFile() {
 			return st, "state.json", problems
 		}
+		// .bak is one write behind (right after a first install it still says current: null). Its current must
+		// name an installed version, or the start-up clean-up would delete the installed one as "unused" and
+		// reinstall it: without a usable current, take it from the version folders, as reconstruction does.
+		if st.Current == "" || !p.isReady(st.Current) {
+			if v := p.highestReady(); v != "" {
+				problems = append(problems, fmt.Sprintf("%s: current %q is not installed; using %s", name, st.Current, v))
+				st.Current = v
+			}
+		}
 		return st, "state.json.bak", problems
 	}
 	return State{Current: p.highestReady()}, "reconstructed", problems
