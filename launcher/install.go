@@ -143,9 +143,11 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 		return err
 	}
 	l.logEvent("install-start", fmt.Sprintf("%s refresh=%v", v, refresh))
-	// --managed-python (contract amendment): never a system Python that happens to have the same version
+	// --managed-python (contract amendment): never a system Python that happens to have the same version.
+	// --no-bin --no-registry: uv would otherwise also put python3.X into ~/.local/bin (the user's PATH) and, on
+	// Windows, register it in the registry (HKCU, PEP 514); kerncount's Python stays inside <home>/python.
 	l.printf("\n[1/5] uv python install %s\n", rel.Python)
-	if err := l.runUV("python", "install", "--managed-python", rel.Python); err != nil {
+	if err := l.runUV(pythonInstallArgs(rel.Python)...); err != nil {
 		return err
 	}
 	l.printf("\n[2/5] uv venv\n")
@@ -200,6 +202,11 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 	}
 	l.logEvent("install-ready", v)
 	return nil
+}
+
+// pythonInstallArgs: install step 1 (identical in kerncount.update.prepare).
+func pythonInstallArgs(python string) []string {
+	return []string{"python", "install", "--managed-python", "--no-bin", "--no-registry", python}
 }
 
 func lastLine(s string) string {
