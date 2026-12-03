@@ -2,3 +2,7 @@
 bundle/*
 !bundle/README.txt
 app.zip
+
+# local go build output
+/launcher
+/launcher.exe
