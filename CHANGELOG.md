@@ -36,6 +36,8 @@ Results impact: may change results
   have had other numpy / scipy / statsmodels / scikit-image / TensorFlow / StarDist versions
 - all experiment types on Intel Macs: TensorFlow 2.16.2 with numpy 1.26 (the last TensorFlow with Intel Mac
   builds), so StarDist detections can differ from Apple silicon and Windows
+- all experiment types: Dunnett p-values (within one n) are now computed with a fixed seed, so they are identical
+  between runs (they could differ by about 0.001 before)
 
 ### What's new
 - Releases are built by CI: a wheel, hashed per-platform dependency locks (Windows x86_64, macOS arm64, macOS

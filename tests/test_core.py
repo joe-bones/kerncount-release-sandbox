@@ -490,3 +490,20 @@ def test_init_all_with_a_type_skips_projects_of_another_type_and_continues(tmp_p
     assert st_mod.load(tmp_path / "analysis" / "expC")["experiment"]["type"] == "cell_count"  # untouched
     with pytest.raises(SystemExit, match="is for type 'cell_count'"):  # a single experiment still stops
         cli.main(["init", "expA", "--type", "tumour_volume"])
+
+
+def test_per_n_dunnett_p_values_are_reproducible(tmp_path):
+    """scipy.stats.dunnett integrates by randomised quasi-Monte Carlo: unseeded, p jitters ~1e-3 between runs."""
+    from kerncount import settings as st_mod
+    rng = np.random.default_rng(7)
+    rows = [dict(n="n1", treatment=t, image=i, value=rng.normal(mu, 8))
+            for t, mu in [("Control", 100), ("LyoVec", 95), ("X", 90), ("Y", 88), ("Z", 85)] for i in range(1, 9)]
+    df = pd.DataFrame(rows)
+    runs = []
+    for k in range(3):
+        (tmp_path / str(k)).mkdir()
+        st = analysis.per_n(df, "count", "nuclei", "n1", tmp_path / str(k), st_mod.DEFAULTS)
+        runs.append(st[st["test"].str.startswith("Dunnett")].reset_index(drop=True))
+    assert len(runs[0]) > 0
+    for r in runs[1:]:
+        assert list(r["p"]) == list(runs[0]["p"]) and list(r["p_adj"]) == list(runs[0]["p_adj"])

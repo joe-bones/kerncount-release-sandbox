@@ -22,7 +22,7 @@ Needs kerncount importable (the release wheel in CI); the CHANGELOG parsing is s
 Normalisation (format "kerncount.regression/1"): every *.csv a project writes outside _work/ (the user-facing
 tables: layout, qc_details, counts, generations/, intensity/, tumours, stats_long, prism/ ...) except the tumour
 blinding files (review_key.csv, review/: random codes by design); images, PDFs, JSON and workbooks are not compared.
-scipy.stats.dunnett is seeded (DUNNETT_SEED) because kerncount calls it unseeded. Per cell: absolute paths of the case's raw / project folders -> <raw> / <project>,
+Per cell: absolute paths of the case's raw / project folders -> <raw> / <project>,
 ISO date-times -> <timestamp>, floats -> SIGNIFICANT significant digits, integers and text unchanged. Columns
 named like a time stamp / run time (VOLATILE_COLUMNS) are dropped. Rows are sorted (text columns first, numbers
 numerically) so file-system order never matters. Two values are equal when the text matches or both are numbers
@@ -56,7 +56,6 @@ _INT = re.compile(r"^[+-]?\d+$")
 _FLOAT = re.compile(r"^[+-]?(\d+\.?\d*([eE][+-]?\d+)?|\.\d+([eE][+-]?\d+)?|nan|inf|infinity)$", re.I)
 # not compared: caches / backups (_work/) and the tumour blinding material, whose codes are random by design
 EXCLUDED = ("_work/", "review/", "review_key.csv")
-DUNNETT_SEED = 20261203    # seed for scipy.stats.dunnett's randomised (quasi-Monte Carlo) p-values, see _deterministic
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -92,36 +91,9 @@ def run_case(case: Path, project: Path) -> None:
     etype.run(project, experiment_types.RunOptions(no_review=True))
 
 
-def _deterministic() -> None:
-    """scipy.stats.dunnett computes its p-values by randomised (quasi-Monte Carlo) integration and kerncount calls it
-    without a seed, so p / p_adj of the Dunnett tests jitter by ~1e-3 between two runs of the same data. Within this
-    process every call gets a fresh generator with a fixed seed, so the regression outputs are reproducible."""
-    import functools
-    import inspect
-
-    import numpy as np
-    from scipy import stats
-
-    original = stats.dunnett
-    if getattr(original, "_kerncount_regression", False):
-        return
-    seed_arg = "rng" if "rng" in inspect.signature(original).parameters else "random_state"
-
-    @functools.wraps(original)
-    def dunnett(*samples, **kw):
-        if kw.get("rng") is None and kw.get("random_state") is None:
-            kw.pop("rng", None), kw.pop("random_state", None)
-            kw[seed_arg] = np.random.default_rng(DUNNETT_SEED)
-        return original(*samples, **kw)
-
-    dunnett._kerncount_regression = True
-    stats.dunnett = dunnett
-
-
 def run(dataset: Path, out: Path, only: list[str] | None = None, work: Path | None = None) -> list[str]:
     """Run every case and write OUT/<case>/<table>.csv (normalised). Returns the case names."""
     os.environ.setdefault("MPLBACKEND", "Agg")
-    _deterministic()
     selected = [c for c in cases(dataset) if not only or c.name in only]
     missing = set(only or []) - {c.name for c in selected}
     if missing:

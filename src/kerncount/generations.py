@@ -61,7 +61,8 @@ Prism import: *_prism*.csv are Column tables (one column per treatment). In Pris
 File > Import, or open the CSV and paste into a Column table.
 
 Statistics (details: docs/statistics.md). Every control group (reference + normalise_to) gets its own tests.
-Within one n, fields are technical replicates (descriptive only): Dunnett vs each control.
+Within one n, fields are technical replicates (descriptive only): Dunnett vs each control (scipy's
+randomised p-value integration with a fixed seed, {dunnett_seed}, so p-values are identical between runs).
 Across n, each n is one biological replicate.
   Model unit: {unit_text}
   Primary test ({primary_test}): {primary_text}
@@ -677,7 +678,8 @@ def _build_into(out: Path, project: Path, gen: dict, image_table: pd.DataFrame, 
         f"previous generation + manual values from column {gen['source']} of counts.csv ({gen['changes']} cells)"
     unit = cfg_all.unit
     (out / "README.txt").write_text(README.format(
-        name=gen["name"], source_text=src, built=f"{datetime.now():%Y-%m-%d %H:%M}", primary_test=cfg_all.primary_test,
+        name=gen["name"], dunnett_seed=analysis.DUNNETT_SEED, source_text=src,
+        built=f"{datetime.now():%Y-%m-%d %H:%M}", primary_test=cfg_all.primary_test,
         primary_text=PRIMARY_TEXT[cfg_all.primary_test], unit_text=UNIT_TEXT[unit],
         line_text=(" (one sub-folder per cell line: " + ", ".join(b[1].name for b in blocks) + ")") if len(blocks) > 1 else "",
         extra_notes=("\nNotes\n" + "\n".join(f"  - {x}" for x in notes) + "\n") if notes else "",
@@ -740,7 +742,8 @@ def _excel(out, gen, t, used_cols, a, cfg, reg, metrics_live, all_summ, all_stat
                  f"Primary test (drives the stars): {cfg.primary_test}; main claim: vs {cfg.primary_ref}",
                  f"Model unit: {UNIT_TEXT[unit]}",
                  "Estimands: " + "; ".join(f"{m}: {metrics_mod.estimand(met, unit)}" for m, met in metrics_live.items()),
-                 "Within-n stats treat fields as technical replicates (descriptive); Dunnett vs each control.",
+                 "Within-n stats treat fields as technical replicates (descriptive); Dunnett vs each control "
+                 f"(p-values by randomised integration with fixed seed {analysis.DUNNETT_SEED}).",
                  "All-n stats: each n = one biological replicate.",
                  "  Mixed model (sheets 'Model - ...'): wells in n (or fields, see model unit); log scale for counts and "
                  "intensities (results as ratios of means), logit for fractions (headline = difference in percentage "
