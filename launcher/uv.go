@@ -32,15 +32,21 @@ func uvAssetURL(a Asset) string {
 
 // uvReportedVersion: "uv 0.13.12 (abc 2026-12-01)" -> "0.13.12"; "" if uv does not run.
 func uvReportedVersion(uv string) string {
+	v, _ := uvVersionOf(uv)
+	return v
+}
+
+// uvVersionOf: like uvReportedVersion, plus why uv did not run (e.g. blocked by an application-control policy).
+func uvVersionOf(uv string) (string, error) {
 	out, err := exec.Command(uv, "--version").Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
 	f := strings.Fields(string(out))
 	if len(f) < 2 {
-		return ""
+		return "", fmt.Errorf("uv --version printed %q", strings.TrimSpace(string(out)))
 	}
-	return f[1]
+	return f[1], nil
 }
 
 // ensureUV: the pinned uv in <home>. Downloaded (and checksum-verified) when missing or another version, e.g. the
@@ -48,8 +54,13 @@ func uvReportedVersion(uv string) string {
 // or on PATH) is used with a warning, so a proxy problem does not block a working installation.
 func (l *Launcher) ensureUV() (string, error) {
 	dst := l.P.UV()
-	if uvReportedVersion(dst) == uvVersion {
+	v, verr := uvVersionOf(dst)
+	if v == uvVersion {
 		return dst, nil
+	}
+	if blockedByPolicy(verr) {
+		// Windows application control refuses uv.exe: downloading it again (every start) would not help
+		return "", fmt.Errorf("Windows blocked %s from starting: %w", dst, verr)
 	}
 	err := l.downloadUV(dst)
 	if err == nil && uvReportedVersion(dst) == uvVersion {
