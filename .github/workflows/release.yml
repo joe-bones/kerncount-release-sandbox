@@ -3,7 +3,7 @@ name: Release
 # Assets: wheel + sdist, locks/lock-*.txt, latest.json, SHA256SUMS, kerncount.exe, kerncount-mac.zip.
 # Order: check -> build -> manifest (latest.json) -> launchers (embed the release's own wheel + locks + latest.json,
 # KERNCOUNT_RELEASE_DIR) -> publish (SHA256SUMS over everything). So the wheel a new user's launcher installs has
-# exactly the published hash.
+# exactly the published hash. smoke and regression (regression.yml) test the built wheel alongside; publish needs both.
 # See docs/releasing.md and ADR 0005. Nothing here runs on branches or pull requests.
 on:
   push:
@@ -30,7 +30,6 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
-      regression: ${{ steps.meta.outputs.regression }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
@@ -41,8 +40,6 @@ jobs:
       - name: Locks up to date with pyproject.toml
         run: sh scripts/lock.sh --check
       - id: meta
-        env:
-          HAS_REGRESSION_TOKEN: ${{ secrets.REGRESSION_TOKEN != '' }}
         run: |
           tag="$GITHUB_REF_NAME"
           version="${tag#v}"; version="${version%%-*}"
@@ -50,7 +47,6 @@ jobs:
           {
             echo "version=$version"
             echo "prerelease=$prerelease"
-            echo "regression=$HAS_REGRESSION_TOKEN"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -127,14 +123,16 @@ jobs:
           "$PY" -m pytest -q tests
 
   regression:
-    # Issue 04 fills this in: run the private regression dataset (D7/D8) and compare with the previous release's
-    # reference outputs. Skipped while the REGRESSION_TOKEN secret is not configured.
-    name: Regression run
+    # Results regression gate (D7/D8, docs/regression.md): the private dataset through every pipeline with this
+    # wheel, compared with the previous release's reference outputs against the CHANGELOG results impact.
+    # Without the REGRESSION_TOKEN secret it passes with a warning (nothing compared), so publish can require it.
+    name: Regression gate
     needs: [check, build]
-    if: needs.check.outputs.regression == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "regression job not implemented yet (issue 04)"
+    uses: ./.github/workflows/regression.yml
+    with:
+      dist-artifact: python-dist
+    secrets:
+      REGRESSION_TOKEN: ${{ secrets.REGRESSION_TOKEN }}
 
   manifest:
     name: latest.json (from the built wheel + committed locks)
@@ -178,8 +176,7 @@ jobs:
     if: >-
       !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' &&
       needs.smoke.result == 'success' && needs.manifest.result == 'success' &&
-      needs.launchers.result == 'success' &&
-      (needs.regression.result == 'success' || needs.regression.result == 'skipped')
+      needs.launchers.result == 'success' && needs.regression.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
