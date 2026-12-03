@@ -7,7 +7,9 @@
   ``<base>/download/<tag>/<name>``; identical in the Go launcher). Its own origin is also allowed, and plain ``http`` is accepted for loopback hosts only (the
   pytest fixture), never for anything on the network.
 - Timeouts: 5 s to connect, then 15 s per read for the check (downloads: 60 s per read).
-- Requests carry only ``User-Agent: kerncount/<version>``.
+- Requests carry only ``User-Agent: kerncount/<version>`` (latest.json requests also ``Cache-Control: no-cache``).
+- Size limits: latest.json at most ``MAX_LATEST_BYTES``; a release file at most its ``size`` from latest.json
+  (exactly that many bytes), or ``MAX_ASSET_BYTES`` when latest.json has no size.
 """
 from __future__ import annotations
 
@@ -31,6 +33,9 @@ CONNECT_TIMEOUT = 5.0
 READ_TIMEOUT = 15.0
 DOWNLOAD_READ_TIMEOUT = 60.0
 MAX_REDIRECTS = 5
+# size limits (prior-art gap 5, "endless data"); identical in the Go launcher (launcher/bundle.go)
+MAX_LATEST_BYTES = 1 << 20  # latest.json itself
+MAX_ASSET_BYTES = 1 << 30  # a release file whose latest.json has no `size`
 OVERRIDE_ENV = "KERNCOUNT_UPDATE_URL"
 
 
@@ -190,14 +195,16 @@ def fetch(url: str, *, max_bytes: int = 2 << 20, headers: dict | None = None,
     return body, hdrs
 
 
-def download(url: str, dest: Path, sha256: str, *, max_bytes: int = 1 << 30, on_progress=None,
-             cancel: threading.Event | None = None, chunk: int = 1 << 16) -> None:
+def download(url: str, dest: Path, sha256: str, *, size: int | None = None, max_bytes: int = MAX_ASSET_BYTES,
+             on_progress=None, cancel: threading.Event | None = None, chunk: int = 1 << 16) -> None:
     """Stream `url` into ``<dest>.part`` while hashing; on a matching SHA-256 rename it to `dest`.
 
-    A short read, a wrong length or a hash mismatch deletes the .part file and raises NetError
-    ("Download damaged ..."). Never resumes (D12): every attempt starts from an empty .part.
-    on_progress(done_bytes, total_bytes_or_None) is called per chunk.
+    `size` (from latest.json) is the exact length: never more than that is read, and any other length fails.
+    Without it, at most `max_bytes` are read. A short read, a wrong length or a hash mismatch deletes the .part
+    file and raises NetError ("Download damaged ..."). Never resumes (D12): every attempt starts from an empty
+    .part. on_progress(done_bytes, total_bytes_or_None) is called per chunk.
     """
+    limit = max_bytes if size is None else size
     from ._fs import retry, unlink
 
     dest = Path(dest)
@@ -211,14 +218,17 @@ def download(url: str, dest: Path, sha256: str, *, max_bytes: int = 1 << 30, on_
             total = int(resp.headers.get("Content-Length") or 0) or None
         except ValueError:
             total = None
-        if total and total > max_bytes:
-            raise NetError("The download is unexpectedly large.", f"{total} bytes from {url}")
+        if total and total > limit:
+            raise NetError("The download is unexpectedly large.", f"{total} bytes announced, at most {limit} "
+                                                                  f"expected ({url})")
+        if size is not None and total is None:
+            total = size
         with open(part, "wb") as fh:
             while True:
                 if cancel is not None and cancel.is_set():
                     raise Cancelled()
                 try:
-                    buf = resp.read(chunk)
+                    buf = resp.read(min(chunk, limit - done + 1))  # never more than one byte past the limit
                 except (OSError, http.client.HTTPException) as e:
                     raise NetError(OFFLINE_MESSAGE, f"download interrupted after {done} bytes: {e} ({url})") from None
                 if not buf:
@@ -226,14 +236,17 @@ def download(url: str, dest: Path, sha256: str, *, max_bytes: int = 1 << 30, on_
                 fh.write(buf)
                 h.update(buf)
                 done += len(buf)
-                if done > max_bytes:
-                    raise NetError("The download is unexpectedly large.", f"> {max_bytes} bytes from {url}")
+                if done > limit:
+                    raise NetError("The download is unexpectedly large.", f"> {limit} bytes from {url}")
                 if on_progress:
                     on_progress(done, total)
             fh.flush()
             os.fsync(fh.fileno())
         if total is not None and done != total:
             raise NetError("Download damaged (incomplete); try again.", f"got {done} of {total} bytes ({url})")
+        if size is not None and done != size:
+            raise NetError("Download damaged (wrong size); try again.", f"got {done} bytes, latest.json says {size} "
+                                                                       f"({url})")
         got = h.hexdigest()
         if got != sha256.lower():
             raise NetError("Download damaged (checksum mismatch); try again.",

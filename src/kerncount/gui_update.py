@@ -456,7 +456,7 @@ class Updater:
             raise ValueError("not a version")
         url = f"{release.releases_base()}/download/v{version}/latest.json"
         try:
-            body, _ = net.fetch(url)
+            body, _ = release.fetch_manifest(url)
             rel = release.parse_release(body)
         except net.NetError as e:
             ulog.log_event("release-fetch-failed", e.detail, self.home)
@@ -530,6 +530,9 @@ class Updater:
             check=dict(checked_at=r.checked_at if r else None, last_success=r.last_success if r else None,
                        error=r.error if r else None, disabled=r.disabled if r else None, running=checking),
             latest=_release_json(rel), newer=newer, impact=_impact_json(impact),
+            # the newest release reported is older than this one: a caching proxy may be serving an old latest.json
+            # (prior-art gap 5); About shows it next to the release's `published` date
+            latest_stale=bool(rel and not self.dev and is_newer(self.installed, rel.version)),
             declined=bool(rel and rel.version in pst.declined),
             attempts_left=pst.attempts_left(rel.version) if rel else None, max_attempts=ustate.MAX_ATTEMPTS,
             usable=(release.check_release_usable(rel, self.launcher, self.platform) if rel and self.mode == "launcher"

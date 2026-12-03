@@ -17,7 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UV_VERSION: "0.13.8"
+  # = uvVersion in launcher/uv.go: locks are produced and tested with the uv the launcher runs (launcher test
+  # TestCIUsesThePinnedUV keeps them equal)
+  UV_VERSION: "0.13.12"
   # exact Python every release environment is built with; goes into latest.json ("python")
   PYTHON_VERSION: "3.12.16"
 

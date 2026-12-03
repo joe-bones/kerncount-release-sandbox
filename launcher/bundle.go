@@ -41,9 +41,28 @@ type Release struct {
 	Files   map[string]Asset `json:"files"`
 }
 
+// Asset: one file of a release. Size (bytes) is optional for manifests written before it existed: without it a
+// download is still capped at maxAssetBytes (= kerncount.update.net.MAX_ASSET_BYTES).
 type Asset struct {
 	Name   string `json:"name"`
 	Sha256 string `json:"sha256"`
+	Size   *int64 `json:"size,omitempty"`
+}
+
+// Download limits (prior-art gap 5, "endless data"): a broken proxy or bad mirror must not fill the disk.
+const (
+	maxManifestBytes = 1 << 20   // latest.json itself (= kerncount.update.net.MAX_LATEST_BYTES)
+	maxAssetBytes    = 1 << 30   // a release file whose latest.json has no size
+	maxSafeSize      = 1<<53 - 1 // largest size accepted in latest.json (JSON-safe integer, both sides)
+	maxUVBytes       = 128 << 20 // the pinned uv archive (~20 MB)
+)
+
+// limit: the most bytes a download of a may read.
+func (a Asset) limit() int64 {
+	if a.Size != nil {
+		return *a.Size
+	}
+	return maxAssetBytes
 }
 
 // Release base URL; assets are <base>/download/<tag>/<name>, the newest release's latest.json is
@@ -91,10 +110,15 @@ func plainName(n string) bool {
 }
 
 func parseRelease(b []byte) (*Release, error) {
-	var r Release
-	if err := json.Unmarshal(b, &r); err != nil {
+	// files is decoded per entry below, so an unknown kind of asset is ignored whatever its fields hold
+	var raw struct {
+		Release
+		Files map[string]json.RawMessage `json:"files"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, fmt.Errorf("latest.json is not valid JSON: %w", err)
 	}
+	r := raw.Release
 	if r.Schema != releaseSchema {
 		return nil, fmt.Errorf("latest.json schema %q is not %s", r.Schema, releaseSchema)
 	}
@@ -112,15 +136,22 @@ func parseRelease(b []byte) (*Release, error) {
 	}
 	files := map[string]Asset{}
 	seen := map[string]bool{}
-	for k, a := range r.Files {
+	for k, ra := range raw.Files {
 		if k != "wheel" && !strings.HasPrefix(k, "lock-") {
 			continue // unknown kinds of assets are ignored
+		}
+		var a Asset
+		if err := json.Unmarshal(ra, &a); err != nil {
+			return nil, fmt.Errorf("latest.json files.%s is not a name + sha256 (+ size in bytes): %w", k, err)
 		}
 		if !plainName(a.Name) {
 			return nil, fmt.Errorf("latest.json file name %q (%s) is not a plain file name", a.Name, k)
 		}
 		if !sha256RE.MatchString(a.Sha256) {
 			return nil, fmt.Errorf("latest.json sha256 of %s is not a SHA-256 hex digest", a.Name)
+		}
+		if a.Size != nil && (*a.Size < 0 || *a.Size > maxSafeSize) {
+			return nil, fmt.Errorf("latest.json size of %s is not a byte count", a.Name)
 		}
 		lower := strings.ToLower(a.Name)
 		if seen[lower] || lower == "latest.json" {
@@ -155,6 +186,15 @@ func sha256File(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// sizeMatches: path has a's declared size (true when latest.json declares none).
+func sizeMatches(path string, a Asset) bool {
+	if a.Size == nil {
+		return true
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.Size() == *a.Size
 }
 
 func fileMatches(path, sha string) bool {
@@ -194,7 +234,7 @@ func (l *Launcher) ensureRelease(v string) (*Release, error) {
 	}
 	url := assetURL("v"+v, "latest.json")
 	l.printf("Downloading the release description of kerncount %s...\n", v)
-	if err := l.download(url, path); err != nil {
+	if err := l.download(url, path, maxManifestBytes); err != nil {
 		return nil, fmt.Errorf("could not download %s: %w", url, err)
 	}
 	b, err := os.ReadFile(path)
@@ -221,7 +261,7 @@ func (l *Launcher) ensureAsset(r *Release, key string) (string, error) {
 		return "", fmt.Errorf("release %s has no %s", r.Version, key)
 	}
 	dst := filepath.Join(l.P.DownloadsDir(r.Version), a.Name)
-	if fileMatches(dst, a.Sha256) {
+	if sizeMatches(dst, a) && fileMatches(dst, a.Sha256) {
 		return dst, nil
 	}
 	if exists(dst) {
@@ -238,8 +278,12 @@ func (l *Launcher) ensureAsset(r *Release, key string) (string, error) {
 	}
 	url := assetURL(r.Tag, a.Name)
 	l.printf("Downloading %s...\n", a.Name)
-	if err := l.download(url, dst); err != nil {
+	if err := l.download(url, dst, a.limit()); err != nil {
 		return "", fmt.Errorf("could not download %s: %w", url, err)
+	}
+	if !sizeMatches(dst, a) {
+		os.Remove(dst)
+		return "", fmt.Errorf("download damaged (size is not the %d bytes latest.json says): %s", *a.Size, a.Name)
 	}
 	if !fileMatches(dst, a.Sha256) {
 		os.Remove(dst)

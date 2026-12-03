@@ -371,7 +371,12 @@ function updAboutHtml(st) {
     <div><div class="k">Installed version</div><div class="v">${esc(st.installed)}${st.dev ? ` <span class="tag">development build</span>` : ""}</div></div>
     <div><div class="k">Platform</div><div class="v">${esc(st.platform || "unknown")}</div></div>
     <div><div class="k">Launcher protocol</div><div class="v">${st.launcher ? esc(st.launcher) : "none (source install)"}</div></div>
-    <div><div class="k">Last check</div><div class="v">${when}</div></div></div>
+    <div><div class="k">Last check</div><div class="v">${when}</div></div>
+    <div><div class="k">Newest release</div><div class="v">${st.latest ? `kerncount ${esc(st.latest.version)}${st.latest.published
+      ? `, published ${esc(st.latest.published)}` : ""}` : "unknown"}</div></div></div>
+    ${st.latest_stale ? `<p class="small notice">The update information says the newest release is kerncount ${esc(st.latest.version)}
+      (published ${esc(st.latest.published || "unknown")}), older than the installed ${esc(st.installed)}. If this persists after
+      “Check now”, a proxy may be serving an old copy; ask IT, or compare with the release page.</p>` : ""}
     <div class="row" style="margin-top:10px"><button ${c.running || s.env_disabled ? "disabled" : ""} ${on("click", function () { updCheckNow() })}>${c.running ? "Checking…" : "Check now"}</button>
       ${s.env_disabled ? `<span class="small muted">Update checks are turned off on this computer (KERNCOUNT_NO_UPDATE_CHECK).</span>` : ""}
       ${st.dev ? `<span class="small muted">Development build: you are not told about patch releases.</span>` : ""}</div></div>

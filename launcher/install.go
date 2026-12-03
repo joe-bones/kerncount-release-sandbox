@@ -189,6 +189,9 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 	cmd.Env = pyEnv(map[string]string{"KERNCOUNT_HOME": l.P.Home, "KERNCOUNT_ENVS": l.P.Envs,
 		"KERNCOUNT_MODELS": l.P.ModelsDir(), "KERNCOUNT_UV": l.uv})
 	if err := cmd.Run(); err != nil {
+		if blockedByPolicy(err) {
+			return fmt.Errorf("the new Python could not start: %w", err)
+		}
 		msg := firstLine(stderr.String())
 		if msg == "" {
 			msg = err.Error()

@@ -15,7 +15,11 @@ it. Background: ADR 0005, `.scratch/auto-update/spec.md` (sections 7 and 8, deci
 
 `latest.json` carries the version, the results impact of this release and the impact **history** of every release
 since 0.5.0 (newest first), the release notes, `min_launcher`, the exact Python version (`PYTHON_VERSION` in
-`release.yml`) and the SHA-256 of the wheel and the three locks. Its fields are fixed by the spec's Contracts.
+`release.yml`) and the SHA-256 and `size` (bytes) of the wheel and the three locks. Its fields are fixed by the
+spec's Contracts. Both updaters (launcher and GUI) refuse to read more than the declared `size` of a file and fail
+on any other length; a `latest.json` without `size` (written before it existed) is still accepted, with a global
+cap of 1 GiB per file. `latest.json` itself is read up to 1 MB, with `Cache-Control: no-cache`, and its `published`
+date is shown in About, so a proxy that serves an old copy is visible.
 
 ## Steps for every release
 

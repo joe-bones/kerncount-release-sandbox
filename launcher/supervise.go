@@ -37,8 +37,11 @@ type Launcher struct {
 
 	uv    string
 	uvErr error
-	inst  *instance
-	alone bool
+
+	// startCmd starts the GUI process (nil = cmd.Start); tests inject start errors such as a policy block
+	startCmd func(*exec.Cmd) error
+	inst     *instance
+	alone    bool
 
 	warnPause   time.Duration
 	interrupted atomic.Bool
@@ -157,10 +160,10 @@ func (l *Launcher) Run(reinstall bool) int {
 		l.repaired = true
 		if st.Current != "" {
 			if err := l.repair(st.Current); err != nil {
-				return l.fail("Repair failed: " + err.Error() + installHint)
+				return l.failInstall(st.Current, "Repair failed: ", err)
 			}
 		} else if err := l.firstInstall(); err != nil {
-			return l.fail("Install failed: " + err.Error() + installHint)
+			return l.failInstall("", "Install failed: ", err)
 		}
 	}
 
@@ -175,7 +178,7 @@ func (l *Launcher) Run(reinstall bool) int {
 		}
 		if st.Current == "" {
 			if err := l.firstInstall(); err != nil {
-				return l.fail("Install failed: " + err.Error() + installHint)
+				return l.failInstall("", "Install failed: ", err)
 			}
 			continue
 		}
@@ -194,6 +197,11 @@ func (l *Launcher) Run(reinstall bool) int {
 		}
 		if res.interrupted {
 			return res.code
+		}
+		if res.blocked {
+			// Windows application control refused to start python.exe: the files are fine and reinstalling would
+			// be blocked the same way, so no repair and no rollback (a trial stays a trial for the next start)
+			return l.failBlocked(v, res.err)
 		}
 		if res.healthy {
 			if res.code == exitRestart {
@@ -222,7 +230,7 @@ func (l *Launcher) Run(reinstall bool) int {
 			l.repaired = true
 			l.printf("\nRepairing kerncount... (needs internet, a few minutes)\n")
 			if err := l.repair(v); err != nil {
-				return l.fail("kerncount could not be repaired: " + err.Error() + installHint)
+				return l.failInstall(v, "kerncount could not be repaired: ", err)
 			}
 			continue
 		}
@@ -450,6 +458,8 @@ type startResult struct {
 	code        int
 	reason      string
 	interrupted bool
+	blocked     bool  // the process could not be started: an application-control policy refused it
+	err         error // the start error, if any
 }
 
 // startOnce: start <envs>/<v>, wait for its health check, then (healthy) finish a switch and wait for it to exit.
@@ -467,8 +477,12 @@ func (l *Launcher) startOnce(v string, trial bool) startResult {
 	cmd.Dir = l.ExeDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, l.Out, l.Out
 	cmd.Env = l.guiEnv()
-	if err := cmd.Start(); err != nil {
-		return startResult{reason: err.Error()}
+	start := cmd.Start
+	if l.startCmd != nil {
+		start = func() error { return l.startCmd(cmd) }
+	}
+	if err := start(); err != nil {
+		return startResult{reason: err.Error(), err: err, blocked: blockedByPolicy(err)}
 	}
 	l.logEvent("start", fmt.Sprintf("%s pid=%d", v, cmd.Process.Pid))
 	done := make(chan int, 1)

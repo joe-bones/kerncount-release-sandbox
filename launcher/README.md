@@ -17,6 +17,11 @@ next to `data`) and double-click it.
 - **Repair**: if kerncount no longer starts, the launcher reinstalls it once by itself ("Repairing kerncount...").
   To force it, start it with `--reinstall` from a terminal
   (`kerncount.exe --reinstall`, or `kerncount.app/Contents/MacOS/kerncount --reinstall`).
+- **Blocked by Windows application control** (Smart App Control, WDAC, AppLocker, Software Restriction Policies):
+  when Windows refuses to start kerncount's `python.exe` or `uv.exe` (errors 4551 / 1260), the launcher does
+  **not** repair or roll back (that would not help). It stops with one message for IT naming what to allow:
+  `%LOCALAPPDATA%\kcv\` (each version's `Scripts\python.exe`), `%LOCALAPPDATA%\kerncount\python\` and
+  `%LOCALAPPDATA%\kerncount\uv.exe`, and logs `blocked-by-policy` once in `update.log`.
 - **Coming from v0.4.x**: the old installation (`%LOCALAPPDATA%\kce`, `.../kerncount/env`) is removed
   automatically after the new version has started successfully once (later, if an old kerncount window is still
   open).
@@ -62,6 +67,7 @@ The launcher is a thin supervisor; see ADR 0005 and `.scratch/auto-update/spec.m
 | `install.go` | the install sequence (uv python install → venv → pip sync → pip install → finalize) |
 | `state.go` | `state.json`: strict parsing, `.bak`, reconstruction from `READY.json`, atomic writes under `state.lock` |
 | `bundle.go` | embedded release, `latest.json`, `downloads/<version>/` (re-downloaded from GitHub if missing) |
+| `policy.go` | Windows application-control errors (4551, 1260) = "blocked by policy": no repair/rollback, one message for IT |
 | `uv.go` | pinned uv (version + SHA-256), downloads |
 | `lock*.go`, `instances.go` | cross-process locks (flock / LockFileEx), "is another launcher running?" |
 | `legacy.go`, `fsutil.go` | v0.4.x clean-up; rename-then-delete with retries (Windows file locks) |

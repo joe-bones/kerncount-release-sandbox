@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,9 +23,9 @@ import (
 const uvVersion = "0.13.12"
 
 var uvAssets = map[string]Asset{
-	"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"},
-	"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72"},
-	"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"},
+	"darwin/arm64":  {Name: "uv-aarch64-apple-darwin.tar.gz", Sha256: "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c"},
+	"darwin/amd64":  {Name: "uv-x86_64-apple-darwin.tar.gz", Sha256: "ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72"},
+	"windows/amd64": {Name: "uv-x86_64-pc-windows-msvc.zip", Sha256: "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d"},
 }
 
 func uvAssetURL(a Asset) string {
@@ -32,15 +34,21 @@ func uvAssetURL(a Asset) string {
 
 // uvReportedVersion: "uv 0.13.12 (abc 2026-12-01)" -> "0.13.12"; "" if uv does not run.
 func uvReportedVersion(uv string) string {
+	v, _ := uvVersionOf(uv)
+	return v
+}
+
+// uvVersionOf: like uvReportedVersion, plus why uv did not run (e.g. blocked by an application-control policy).
+func uvVersionOf(uv string) (string, error) {
 	out, err := exec.Command(uv, "--version").Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
 	f := strings.Fields(string(out))
 	if len(f) < 2 {
-		return ""
+		return "", fmt.Errorf("uv --version printed %q", strings.TrimSpace(string(out)))
 	}
-	return f[1]
+	return f[1], nil
 }
 
 // ensureUV: the pinned uv in <home>. Downloaded (and checksum-verified) when missing or another version, e.g. the
@@ -48,8 +56,13 @@ func uvReportedVersion(uv string) string {
 // or on PATH) is used with a warning, so a proxy problem does not block a working installation.
 func (l *Launcher) ensureUV() (string, error) {
 	dst := l.P.UV()
-	if uvReportedVersion(dst) == uvVersion {
+	v, verr := uvVersionOf(dst)
+	if v == uvVersion {
 		return dst, nil
+	}
+	if blockedByPolicy(verr) {
+		// Windows application control refuses uv.exe: downloading it again (every start) would not help
+		return "", fmt.Errorf("Windows blocked %s from starting: %w", dst, verr)
 	}
 	err := l.downloadUV(dst)
 	if err == nil && uvReportedVersion(dst) == uvVersion {
@@ -86,7 +99,7 @@ func (l *Launcher) downloadUV(dst string) error {
 	l.printf("Downloading uv %s (one file, ~20 MB)...\n", uvVersion)
 	archive := filepath.Join(l.P.Home, a.Name)
 	defer os.Remove(archive)
-	if err := l.download(uvAssetURL(a), archive); err != nil {
+	if err := l.download(uvAssetURL(a), archive, maxUVBytes); err != nil {
 		return err
 	}
 	if !fileMatches(archive, a.Sha256) {
@@ -150,17 +163,24 @@ func unzipMember(data []byte, name string) (io.Reader, error) {
 	return nil, fmt.Errorf("%s not found in the uv download", name)
 }
 
-// download: url -> dst (via dst.part). Go only honours proxy environment variables, so on failure the system's own
-// tools are tried (PowerShell uses the Windows proxy settings, curl the usual variables).
-func (l *Launcher) download(url, dst string) error {
+// errTooLarge: the server sent (or announced) more bytes than the download may have.
+var errTooLarge = errors.New("the download is larger than expected")
+
+// noCache: latest.json requests ask caches to revalidate (a caching proxy must not serve an old release list).
+func noCache(url string) bool { return strings.HasSuffix(url, "/latest.json") }
+
+// download: url -> dst (via dst.part), reading at most limit bytes (the size in latest.json, or a cap). Go only
+// honours proxy environment variables, so on failure the system's own tools are tried (PowerShell uses the Windows
+// proxy settings, curl the usual variables); their result is checked against the limit afterwards.
+func (l *Launcher) download(url, dst string, limit int64) error {
 	if !urlAllowed(url, overrideBase()) {
 		return fmt.Errorf("refusing a non-HTTPS or non-GitHub download: %s", url)
 	}
-	err := httpGet(url, dst)
+	err := httpGet(url, dst, limit)
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(err.Error(), "HTTP 404") {
+	if strings.Contains(err.Error(), "HTTP 404") || errors.Is(err, errTooLarge) {
 		return err
 	}
 	l.printf("Direct download failed (%v); trying another way...\n", err)
@@ -168,22 +188,52 @@ func (l *Launcher) download(url, dst string) error {
 	os.Remove(part)
 	var dl *exec.Cmd
 	if runtime.GOOS == "windows" {
+		hdr := ""
+		if noCache(url) {
+			hdr = " -Headers @{'Cache-Control'='no-cache'}"
+		}
 		dl = exec.Command("powershell", "-NoProfile", "-Command",
-			fmt.Sprintf("[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile '%s'", url, part))
+			fmt.Sprintf("[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing%s -Uri '%s' -OutFile '%s'", hdr, url, part))
 	} else {
-		dl = exec.Command("curl", "-fsSL", "--proto", "=https", "-o", part, url)
+		args := []string{"-fsSL", "--proto", "=https", "--max-filesize", strconv.FormatInt(limit, 10)}
+		if noCache(url) {
+			args = append(args, "-H", "Cache-Control: no-cache")
+		}
+		dl = exec.Command("curl", append(args, "-o", part, url)...)
 	}
 	dl.Stdout, dl.Stderr = l.Out, l.Out
 	if perr := dl.Run(); perr != nil {
 		os.Remove(part)
 		return err
 	}
+	if fi, serr := os.Stat(part); serr != nil || fi.Size() > limit {
+		os.Remove(part)
+		return errTooLarge
+	}
 	return renameRetry(part, dst)
+}
+
+// cappedReader: r, failing with errTooLarge once more than left bytes were read.
+type cappedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	if int64(len(p)) > c.left+1 {
+		p = p[:c.left+1] // never read more than one byte past the limit
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if c.left < 0 {
+		return 0, errTooLarge
+	}
+	return n, err
 }
 
 var httpTimeout = 10 * time.Minute
 
-func httpGet(url, dst string) error {
+func httpGet(url, dst string, limit int64) error {
 	client := &http.Client{
 		Timeout: httpTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -201,6 +251,9 @@ func httpGet(url, dst string) error {
 		return err
 	}
 	req.Header.Set("User-Agent", "kerncount-launcher/2")
+	if noCache(url) {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -209,5 +262,8 @@ func httpGet(url, dst string) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return writeStream(resp.Body, dst, 0o644)
+	if resp.ContentLength > limit {
+		return fmt.Errorf("%w (%d bytes announced, at most %d expected)", errTooLarge, resp.ContentLength, limit)
+	}
+	return writeStream(&cappedReader{r: resp.Body, left: limit}, dst, 0o644)
 }
