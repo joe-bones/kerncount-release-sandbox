@@ -145,7 +145,13 @@ def test_restart_now_exits_75_through_the_real_cli(ws, tmp_path):
     proc = _cli_gui(ws, home)
     try:
         st = _wait_started(home, proc)
-        assert st["pid"] == proc.pid and st["version"] == gui_update.running_version()
+        assert st["version"] == gui_update.running_version()
+        if os.name == "nt" and sys.prefix != sys.base_prefix:
+            # a Windows venv's python.exe is a redirector that runs the base interpreter as its child: started.json
+            # names that child (nothing reads the pid; the launcher matches version + health), not proc.pid
+            assert isinstance(st["pid"], int) and st["pid"] > 0
+        else:
+            assert st["pid"] == proc.pid
         code, body = _get(st["port"], "/api/health")
         assert launcher_accepts((home / "started.json").read_text(encoding="utf-8"), code, body, st["version"])
         page = _get(st["port"], "/")[1]
