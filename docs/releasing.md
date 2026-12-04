@@ -48,10 +48,10 @@ What CI does for a tag `v*`:
 1. **check**: tag == `pyproject.toml` version == `__version__`; the changelog section exists, is dated and has a
    valid `Results impact:` line; earlier sections since 0.5.0 are complete (they form the history); locks fresh.
 2. **build**: `uv build` (wheel + sdist).
-3. **smoke** on `windows-latest`, `macos-14` (Apple silicon) and `macos-15-intel` (Intel): `uv venv
+3. **smoke** on `windows-latest`, `macos-15` (Apple silicon) and `macos-15-intel` (Intel): `uv venv
    --managed-python` with the exact Python, `uv pip sync --require-hashes` the platform lock, the wheel with `--no-deps`, the import smoke test
    (including TensorFlow and StarDist) and the fast pytest suite against the installed wheel.
-4. **regression** (`regression.yml`, on `macos-14` with the macOS arm64 lock): the private regression dataset
+4. **regression** (`regression.yml`, on `macos-15` with the macOS arm64 lock): the private regression dataset
    through every pipeline, compared with the previous release's reference outputs (`scripts/regression.py gate`).
    Outputs differ and the changelog says `Results impact: none` → fail; differ and `may change results` → pass.
    The new outputs are uploaded as the `regression-outputs` artifact; commit them to the regression repository

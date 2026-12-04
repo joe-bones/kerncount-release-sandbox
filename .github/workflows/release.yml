@@ -80,7 +80,7 @@ jobs:
             platform: windows-x86_64
             python: .smoke/Scripts/python.exe
             sysplatform: win-amd64
-          - os: macos-14
+          - os: macos-15
             platform: macos-arm64
             python: .smoke/bin/python
             sysplatform: arm64

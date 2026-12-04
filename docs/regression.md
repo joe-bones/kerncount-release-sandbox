@@ -70,7 +70,7 @@ table that differs: tables missing or new, columns removed or added, rows only o
 
 `regression.yml` (called by `release.yml` for every `v*` tag, and runnable by hand from the Actions tab) installs
 the release wheel the way the updater does (`uv pip sync --require-hashes locks/lock-macos-arm64.txt` on
-`macos-14`), checks out `kerncount-regression` with the `REGRESSION_TOKEN` secret, then runs
+`macos-15`), checks out `kerncount-regression` with the `REGRESSION_TOKEN` secret, then runs
 `scripts/regression.py gate`:
 
 1. The reference is `references/<X.Y.Z>/` of the **newest version older than the one being released** (for
@@ -96,7 +96,7 @@ for a difference to fail.
 The first reference: after setting up the repository and the secret (issue 03), tag the next release candidate
 (or run **Actions → Regression → Run workflow** on the commit of the latest release). With no reference yet the
 gate passes with a warning; commit the artifact as `references/<that version>/`. References must come from CI
-(`macos-14`, the locked environment), not from a laptop: other library builds can differ in the last digits.
+(`macos-15`, the locked environment), not from a laptop: other library builds can differ in the last digits.
 
 When a case's `settings.toml`, `layout.csv` or images change, run the workflow by hand on the change and commit
 the new outputs over the current reference in the same commit.
