@@ -53,7 +53,7 @@ func TestFirstInstallThenStart(t *testing.T) {
 	eqList(t, "python install", cs[0].Args,
 		[]string{"python", "install", "--managed-python", "--no-bin", "--no-registry", "3.12.8"})
 	eqList(t, "venv", cs[1].Args, []string{"venv", "--managed-python", "--python", "3.12.8", h.P.VersionDir("0.5.0")})
-	if !has(cs[2].Args, "--require-hashes") || has(cs[2].Args, "--refresh") ||
+	if !has(cs[2].Args, "--require-hashes") || has(cs[2].Args, "--no-cache") ||
 		!strings.HasSuffix(cs[2].Args[len(cs[2].Args)-1], "lock-macos-arm64.txt") {
 		t.Fatalf("pip sync args %v", cs[2].Args)
 	}
@@ -304,11 +304,11 @@ func TestBothVersionsBrokenRepairsOnce(t *testing.T) {
 	eqList(t, "starts", versionsOf(h.guiStarts()), []string{"0.5.1", "0.5.0", "0.5.0"})
 	syncs := h.uvCalls("pip", "sync")
 	eq(t, "one repair", len(syncs), 1)
-	if !has(syncs[0].Args, "--refresh") {
-		t.Fatalf("repair sync without --refresh: %v", syncs[0].Args)
+	if !has(syncs[0].Args, "--no-cache") || has(syncs[0].Args, "--refresh") {
+		t.Fatalf("repair sync must bypass the cache with --no-cache: %v", syncs[0].Args)
 	}
 	inst := h.uvCalls("pip", "install")
-	if !has(inst[0].Args, "--reinstall", "--refresh") {
+	if !has(inst[0].Args, "--reinstall", "--no-cache") {
 		t.Fatalf("repair install args: %v", inst[0].Args)
 	}
 	var fin []string
@@ -437,7 +437,7 @@ func TestReinstallFlagRepairs(t *testing.T) {
 	h.gui("0.5.0", "crash:1") // even if it then fails, no second repair
 	eq(t, "exit code", h.run(true), 1)
 	eq(t, "repairs", len(h.uvCalls("pip", "sync")), 1)
-	if !has(h.uvCalls("pip", "sync")[0].Args, "--refresh") {
+	if !has(h.uvCalls("pip", "sync")[0].Args, "--no-cache") {
 		t.Fatal("--reinstall must bypass the cache")
 	}
 }

@@ -166,7 +166,10 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 	l.printf("\n[3/5] uv pip sync (dependencies)\n")
 	sync := []string{"pip", "sync", "--python", py, "--require-hashes"}
 	if refresh {
-		sync = append(sync, "--refresh")
+		// --no-cache, not --refresh: --refresh only revalidates, and uv keeps an unpacked local wheel it already
+		// has. On Windows uv hard-links installed files to that cache, so a damaged installed file is a damaged
+		// cache entry and a --refresh repair reinstalled the same damage (e2e test on windows-latest).
+		sync = append(sync, "--no-cache")
 	}
 	if err := l.runUV(append(sync, lock)...); err != nil {
 		return err
@@ -174,7 +177,7 @@ func (l *Launcher) installVersion(v string, refresh, requireStardist bool) error
 	l.printf("\n[4/5] uv pip install (kerncount %s)\n", v)
 	inst := []string{"pip", "install", "--python", py, "--no-deps"}
 	if refresh {
-		inst = append(inst, "--reinstall", "--refresh")
+		inst = append(inst, "--reinstall", "--no-cache")
 	}
 	if err := l.runUV(append(inst, wheel)...); err != nil {
 		return err

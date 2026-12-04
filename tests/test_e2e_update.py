@@ -424,6 +424,7 @@ class Kerncount:
         self.log = tmp / "launcher-output.txt"
         self.token_cache: dict[int, str] = {}
         self.gui_pid: int | None = None  # the GUI process that answered last; a new start must be another one
+        self.extra_env: dict[str, str] = {}
 
     # -- environment and process
     def env(self) -> dict:
@@ -432,6 +433,7 @@ class Kerncount:
                    HOME=str(self.user), USERPROFILE=str(self.user))
         if not WIN:
             env["BROWSER"] = "true"  # belt and braces: --no-browser is passed anyway
+        env.update(self.extra_env)
         return env
 
     def start(self) -> None:
@@ -663,7 +665,7 @@ def test_corrupted_wheel_is_rejected(kc, tools, tmp_path):
 
 def test_finalize_failure_is_not_switched(kc, tools, tmp_path):
     """0.0.2's lock lacks statsmodels: finalize's self-test fails (exit 3), so no READY.json, the folder is deleted,
-    a restart stays on 0.0.1, and the attempt at that start uses --refresh."""
+    a restart stays on 0.0.1, and the attempt at that start bypasses the uv cache (--no-cache)."""
     publish(kc.server_root, make_release(tools, tmp_path / "r2", "0.0.2", {"0.0.2": "none", "0.0.1": "none"},
                                          lock="no-statsmodels"))
     port = kc.first_start()
@@ -678,7 +680,7 @@ def test_finalize_failure_is_not_switched(kc, tools, tmp_path):
     port = kc.wait_healthy("0.0.1")
     assert kc.state()["current"] == "0.0.1" and not kc.logged("launcher", "switch")
     # D12: one automatic attempt per start, and after a failed finalize the next one bypasses uv's cache
-    kc.wait_for("attempt 2 with --refresh", lambda: kc.logged("gui", "prepare-start", "0.0.2 attempt 2/3 --refresh"))
+    kc.wait_for("attempt 2 with --no-cache", lambda: kc.logged("gui", "prepare-start", "0.0.2 attempt 2/3 --no-cache"))
     assert kc.quit(port) == 0  # Quit cancels the running attempt (its folder is deleted, the budget kept)
     assert kc.version_folders() == ["0.0.1"] and kc.state()["pending"] is None
 
@@ -710,7 +712,11 @@ def test_new_version_crashing_at_start_is_rolled_back(kc, tools, tmp_path):
 
 def test_both_broken_are_repaired(kc, tools, tmp_path):
     """0.0.2 crashes at start and 0.0.1 got damaged meanwhile: rollback to 0.0.1, which fails too, so the launcher
-    repairs 0.0.1 once (fresh folder from downloads/0.0.1, uv --refresh, finalize) and starts it (D3)."""
+    repairs 0.0.1 once (fresh folder from downloads/0.0.1, uv --no-cache, finalize) and starts it (D3).
+
+    Hard links on every platform: uv's default on Windows, where installed files share their bytes with uv's cache,
+    so the damage below is also damage to the cache. A repair that reused the cache (--refresh) reinstalled it."""
+    kc.extra_env["UV_LINK_MODE"] = "hardlink"
     publish(kc.server_root, make_release(tools, tmp_path / "r2", "0.0.2", {"0.0.2": "none", "0.0.1": "none"},
                                          patches={"kerncount/cli.py": _crash_at_start}))
     port = kc.first_start()

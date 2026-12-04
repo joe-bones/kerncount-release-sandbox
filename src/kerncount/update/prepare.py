@@ -6,12 +6,12 @@ The running version is never touched. Every failure before ``READY.json`` leaves
 1. ``uv python install --managed-python --no-bin --no-registry <python>`` (nothing outside <home>: no python3.X on
    the user's PATH, no Windows registry entry)
 2. ``uv venv --managed-python --python <python> <envs>/<X.Y.Z>``
-3. ``uv pip sync --python <py> --require-hashes [--refresh] <lock>``
-4. ``uv pip install --python <py> --no-deps [--reinstall --refresh] <wheel>``
+3. ``uv pip sync --python <py> --require-hashes [--no-cache] <lock>``
+4. ``uv pip install --python <py> --no-deps [--reinstall --no-cache] <wheel>``
 5. ``<py> -P -m kerncount.update.finalize --lock <lock> --wheel <wheel> [--require-stardist]``
 
 Retry budget (D12): 3 attempts per release, counted when an attempt starts (a crash counts); "Try again" in the GUI
-calls ``state.reset_budget``. After a failed finalize (hash check or self-test) the next attempt uses ``--refresh``.
+calls ``state.reset_budget``. After a failed finalize (hash check or self-test) the next attempt bypasses uv's cache (``--no-cache``).
 """
 from __future__ import annotations
 
@@ -310,7 +310,7 @@ def prepare(rel: release.Release, *, home: Path | None = None, envs: Path | None
                                  f"retry budget of {state.MAX_ATTEMPTS} used up", step="check")
         refresh = pstate.refresh.get(v, False)
         n = state.record_attempt(v, home)
-        log.log_event("prepare-start", f"{v} attempt {n}/{state.MAX_ATTEMPTS}" + (" --refresh" if refresh else ""),
+        log.log_event("prepare-start", f"{v} attempt {n}/{state.MAX_ATTEMPTS}" + (" --no-cache" if refresh else ""),
                       home)
         try:
             ready = _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, output, cancel, ours)
@@ -452,11 +452,13 @@ def _build(rel, home, envs, uv, dl, plat0, refresh, require_stardist, progress, 
             raise _Fail(f"This release has no packages for this computer ({plat}).", f"platform {plat}", "venv")
         lock = _fetch_asset(rel, asset, dl, progress, cancel)
 
-    r = ["--refresh"] if refresh else []
+    # --no-cache, not --refresh: --refresh keeps an unpacked local wheel uv already has, and on Windows installed
+    # files are hard links into that cache, so a damaged file stayed damaged after a --refresh rebuild.
+    r = ["--no-cache"] if refresh else []
     step("dependencies", [uv, "pip", "sync", "--python", py, "--require-hashes", *r, lock],
          "Installing the dependencies failed. Check the internet connection; behind a proxy, ask IT.")
     step("kerncount", [uv, "pip", "install", "--python", py, "--no-deps",
-                       *(["--reinstall", "--refresh"] if refresh else []), wheel],
+                       *(["--reinstall", "--no-cache"] if refresh else []), wheel],
          "Installing kerncount failed.")
 
     if require_stardist is None:

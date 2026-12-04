@@ -81,7 +81,7 @@ def test_prepare_happy_path(env):
     assert calls[0] == ["python", "install", "--managed-python", "--no-bin", "--no-registry", "3.12.8"]
     assert calls[1][:4] == ["venv", "--managed-python", "--python", "3.12.8"] and calls[1][4] == str(env.envs / "0.5.1")
     py = str(env.envs / "0.5.1" / "bin" / "python")
-    assert calls[2][:5] == ["pip", "sync", "--python", py, "--require-hashes"] and "--refresh" not in calls[2]
+    assert calls[2][:5] == ["pip", "sync", "--python", py, "--require-hashes"] and "--no-cache" not in calls[2]
     assert calls[3][:5] == ["pip", "install", "--python", py, "--no-deps"] and "--reinstall" not in calls[3]
     assert calls[4][0] == "finalize" and "--require-stardist" not in calls[4]
     seen = [p.step for p in steps]
@@ -226,7 +226,7 @@ def test_finalize_failure_then_refresh(env, monkeypatch, mode, code_msg):
     calls = uv_calls(env.log)
     sync = next(c for c in calls if c[:2] == ["pip", "sync"])
     inst = next(c for c in calls if c[:2] == ["pip", "install"])
-    assert "--refresh" in sync and "--reinstall" in inst and "--refresh" in inst  # D12 / Contracts step 3-4
+    assert "--no-cache" in sync and "--reinstall" in inst and "--no-cache" in inst and "--refresh" not in sync + inst  # D12 / Contracts step 3-4
     p = state.read_prepare(env.home)
     assert p.refresh == {} and p.attempts == {}
 
