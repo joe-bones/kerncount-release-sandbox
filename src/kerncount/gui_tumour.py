@@ -297,7 +297,7 @@ def layout_info(prj: Path) -> dict:
                for k, n in ok.groupby([f.name for f in facs], sort=True).size().items()] if len(ok) else [])
     problems = list(v.problems)
     if raw is None:
-        problems.insert(0, f"the raw folder {s['project']['raw_dir']!r} (settings.toml [project] raw_dir) was not "
+        problems.insert(0, f"the raw folder '{s['project']['raw_dir']}' (settings.toml [project] raw_dir) was not "
                            "found: files cannot be checked")
     return dict(columns=cols, rows=rows, factors=[dict(name=f.name, levels=list(f.levels), source=f.source)
                                                   for f in facs],
