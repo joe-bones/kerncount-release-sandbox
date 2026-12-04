@@ -29,7 +29,7 @@ Results impact: may change results
 - Everything in the section (after the heading) is the release note shown in the app and on GitHub.
 - Results-impact history (`history` in `latest.json`) starts at 0.5.0. Older sections are notes only.
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2026-12-04
 
 Results impact: may change results
 - all experiment types: dependencies are now pinned per platform (`locks/`); an existing 0.4.x installation may
