@@ -35,7 +35,7 @@ def _git_hash(root: Path) -> str | None:
     """Short commit hash of the checkout at `root` (None when git is missing or fails)."""
     try:
         r = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
-                           timeout=10)
+                           encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
     h = r.stdout.strip()

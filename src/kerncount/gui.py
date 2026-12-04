@@ -316,7 +316,10 @@ def pick_folder(start: str) -> str:
     code = ("import sys,tkinter as t,tkinter.filedialog as f;r=t.Tk();r.withdraw();r.attributes('-topmost',True);"
             "print(f.askdirectory(initialdir=sys.argv[1] or None,title='Choose the kerncount workspace folder'))")
     try:
-        r = subprocess.run([sys.executable, "-c", code, start], capture_output=True, text=True, timeout=600)
+        # the chosen path comes back through a pipe: UTF-8 both ends, not the Windows code page (cp1252 can't
+        # carry most non-Latin folder names)
+        r = subprocess.run([sys.executable, "-c", code, start], capture_output=True, text=True, encoding="utf-8",
+                           env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=600)
     except subprocess.TimeoutExpired:
         return ""
     if r.returncode != 0:
