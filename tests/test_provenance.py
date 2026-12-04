@@ -1,6 +1,9 @@
 """Provenance per generation (spec D6, issue 01): source tagging, dev-version stamp, diff_provenance."""
 import json
 import sys
+from pathlib import Path
+
+import pytest
 
 import kerncount
 from kerncount import provenance, settings
@@ -60,6 +63,8 @@ def test_dev_version_stamp(tmp_path, monkeypatch):
     assert provenance.version_string(src) == f"{v}+dev"  # git unavailable: still marked as a dev build
 
 
+@pytest.mark.skipif(Path(kerncount.__file__).parent.parent.name != "src",
+                    reason="kerncount is imported from an installed wheel (site-packages), not this checkout's src/")
 def test_running_from_this_checkout_is_a_dev_build():
     assert provenance.version_string().startswith(kerncount.__version__ + "+dev")
 

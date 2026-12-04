@@ -79,7 +79,12 @@ def test_dev_build_detection():
     assert version.is_dev_build("0.5.0+dev.abc")
     assert version.is_dev_build("0.5.0rc1")
     assert not version.is_dev_build("0.5.0")
-    assert version.is_dev_build()  # these tests run from a git checkout
+
+
+@pytest.mark.skipif(not (Path(version.__file__).resolve().parents[3] / ".git").exists(),
+                    reason="kerncount is imported from an installed wheel (site-packages), not a git checkout")
+def test_running_from_a_git_checkout_is_a_dev_build():
+    assert version.is_dev_build()
 
 
 # ---------------------------------------------------------------- latest.json
