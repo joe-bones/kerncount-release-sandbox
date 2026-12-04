@@ -108,6 +108,7 @@ def test_names_starting_with_a_dash_are_never_options(monkeypatch):
 
 # ================================================================ HTTP server: endpoints, security, blinding
 
+import os  # noqa: E402
 import json  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
@@ -262,9 +263,13 @@ def test_csp_frame_and_no_inline_script(srv):
 
 def test_project_files_are_never_active_content(srv):
     prj = srv.state.workspace / "analysis" / "E"
+    # a header-hostile name: '"' where the OS allows it in a file name; Windows forbids '"' (the quoting of '"' and
+    # '\\' is checked on content_disposition directly below), so there a ';' and "'" name goes over HTTP instead
+    hostile = ('say "hi".csv', "say%20%22hi%22.csv") if os.name != "nt" else ("say 'hi'; ok.csv",
+                                                                             "say%20%27hi%27%3B%20ok.csv")
     for name, body in (("evil.html", "<script>alert(1)</script>"), ("evil.svg", "<svg onload='x()'/>"),
                        ("evil.xml", "<x/>"), ("evil.js", "x()"), ("evil.htm", "<b>"), ("dose≥5.csv", "a,b\n1,2\n"),
-                       ('say "hi".csv', "a\n1\n"), ("plain.csv", "a\n1\n"), ("pic.png", "png")):
+                       (hostile[0], "a\n1\n"), ("plain.csv", "a\n1\n"), ("pic.png", "png")):
         _write(prj / "files" / name, body)
     for name in ("evil.html", "evil.svg", "evil.xml", "evil.js", "evil.htm"):
         code, h, body = _raw(srv, "/file", exp="E", path=f"files/{name}")
@@ -274,13 +279,13 @@ def test_project_files_are_never_active_content(srv):
     code, h, _ = _raw(srv, "/file", exp="E", path="files/plain.csv")
     assert code == 200 and h["Content-Type"].startswith("text/plain") and "Content-Disposition" not in h
     # RFC 5987 names: an ASCII fallback plus the exact UTF-8 name; built before the status line is sent
-    for name, quoted in (("dose≥5.csv", "dose%E2%89%A55.csv"), ('say "hi".csv', "say%20%22hi%22.csv")):
+    for name, quoted in (("dose≥5.csv", "dose%E2%89%A55.csv"), hostile):
         code, h, body = _raw(srv, "/file", exp="E", path=f"files/{name}", dl="1")
         cd = h["Content-Disposition"]
         assert code == 200 and body and cd.startswith('attachment; filename="'), cd
         assert f"filename*=UTF-8''{quoted}" in cd, cd
         fallback = cd.split('filename="', 1)[1].split('"', 1)[0]
-        assert fallback.isascii() and '"' not in fallback and "\\" not in fallback
+        assert fallback.isascii() and not set(fallback) & set('"\\;')
     assert gui.content_disposition('a"b\\c;d.csv').startswith('attachment; filename="a_b_c_d.csv"')
 
 
