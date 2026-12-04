@@ -177,7 +177,7 @@ def test_generation_writes_layers_metadata_and_source_files(tmp_path):
     assert m.loc["frac_positive", "estimate"] == pytest.approx(-24, abs=4)
     conc = pd.read_csv(out / "all_n" / "layers_Ki67_concordance.csv")
     assert {"summary", "changes_at", "conclusion_agrees"} <= set(conc.columns)
-    man = json.loads((out / "manifest.json").read_text())
+    man = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     kinds = {f["path"]: f["kind"] for f in man["files"]}
     assert kinds["all_n/layers_Ki67_vs_LyoVec.png"] == "layers" and kinds["n1/layers_Ki67_concordance.csv"] == "layers"
     assert [x["key"] for x in man["layers"]["Ki67"]["layers"]] == [k for k, _, _ in layers.LADDER]

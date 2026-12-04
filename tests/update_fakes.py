@@ -82,10 +82,10 @@ def make_release(folder: Path, version: str, *, impact: str = "none", history=No
     doc = {"schema": "kerncount.release/1", "version": version, "tag": f"v{version}", "published": "2026-12-10",
            "results_impact": impact, "results_impact_detail": [], "notes_md": f"## {version}\n- things",
            "min_launcher": min_launcher, "python": "3.12.8", "files": files, "history": history, **extra}
-    (tagdir / "latest.json").write_text(json.dumps(doc))
+    (tagdir / "latest.json").write_text(json.dumps(doc), encoding="utf-8")
     latest = Path(folder) / "latest" / "download"
     latest.mkdir(parents=True, exist_ok=True)
-    (latest / "latest.json").write_text(json.dumps(doc))
+    (latest / "latest.json").write_text(json.dumps(doc), encoding="utf-8")
     return doc
 
 
@@ -165,9 +165,9 @@ doc = {"schema": "kerncount.ready/1", "version": prefix.name, "python": "3.12.8"
 def install_fake_uv(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     fin = folder / "fake_finalize.py"
-    fin.write_text(FAKE_FINALIZE)
+    fin.write_text(FAKE_FINALIZE, encoding="utf-8")
     uv = folder / "uv"
-    uv.write_text(FAKE_UV.replace("{python}", sys.executable).replace("{finalize}", str(fin)))
+    uv.write_text(FAKE_UV.replace("{python}", sys.executable).replace("{finalize}", str(fin)), encoding="utf-8")
     uv.chmod(uv.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return uv
 
@@ -175,7 +175,7 @@ def install_fake_uv(folder: Path) -> Path:
 def uv_calls(log: Path) -> list[list[str]]:
     if not log.exists():
         return []
-    return [json.loads(x) for x in log.read_text().splitlines() if x.strip()]
+    return [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
 def write_ready(folder: Path, version: str | None = None, stardist=None) -> None:
@@ -187,6 +187,6 @@ def write_ready(folder: Path, version: str | None = None, stardist=None) -> None
     (folder / "READY.json").write_text(json.dumps({
         "schema": "kerncount.ready/1", "version": version or folder.name, "python": "3.12.8",
         "platform": "macos-arm64", "lock_sha256": "0" * 64, "wheel_sha256": "0" * 64, "files_checked": 1,
-        "selftest": {"classical_count": 12, "stardist": stardist}, "created": "2026-12-01T00:00:00Z"}))
+        "selftest": {"classical_count": 12, "stardist": stardist}, "created": "2026-12-01T00:00:00Z"}), encoding="utf-8")
 
 

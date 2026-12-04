@@ -110,16 +110,17 @@ def test_no_started_json_without_the_launcher(tmp_path, monkeypatch):
 def _cli_gui(ws, home, port_arg="0", **env):
     e = {k: v for k, v in os.environ.items() if not k.startswith("KERNCOUNT_")}
     e.update(KERNCOUNT_HOME=str(home), KERNCOUNT_LAUNCHER="2", KERNCOUNT_NO_UPDATE_CHECK="1", HOME=str(home),
-             PYTHONPATH=str(SRC), **env)
+             PYTHONPATH=str(SRC), PYTHONIOENCODING="utf-8", **env)  # as the launcher sets it
     return subprocess.Popen([sys.executable, "-m", "kerncount.cli", "gui", str(ws), "--no-browser", "--port", port_arg],
-                            env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace")
 
 
 def _wait_started(home, proc, timeout=60):
     end = time.time() + timeout
     while time.time() < end:
         try:
-            return json.loads((home / "started.json").read_text())
+            return json.loads((home / "started.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
         assert proc.poll() is None, proc.stdout.read()
@@ -144,9 +145,15 @@ def test_restart_now_exits_75_through_the_real_cli(ws, tmp_path):
     proc = _cli_gui(ws, home)
     try:
         st = _wait_started(home, proc)
-        assert st["pid"] == proc.pid and st["version"] == gui_update.running_version()
+        assert st["version"] == gui_update.running_version()
+        if os.name == "nt" and sys.prefix != sys.base_prefix:
+            # a Windows venv's python.exe is a redirector that runs the base interpreter as its child: started.json
+            # names that child (nothing reads the pid; the launcher matches version + health), not proc.pid
+            assert isinstance(st["pid"], int) and st["pid"] > 0
+        else:
+            assert st["pid"] == proc.pid
         code, body = _get(st["port"], "/api/health")
-        assert launcher_accepts((home / "started.json").read_text(), code, body, st["version"])
+        assert launcher_accepts((home / "started.json").read_text(encoding="utf-8"), code, body, st["version"])
         page = _get(st["port"], "/")[1]
         token = re.search(r'name="kerncount-token" content="([^"]+)"', page)[1]
         code, res = _post(st["port"], "/api/update/restart", {}, token)
@@ -225,7 +232,7 @@ def env(tmp_path, monkeypatch, cfg):
     monkeypatch.setattr(gui_update, "RELEASES_API", srv.base + "/api/releases")
     write_ready(envs / "0.5.1")
     (home / "state.json").write_text(json.dumps({"schema": "kerncount.state/1", "current": "0.5.1",
-                                                 "pending": None, "old": None, "legacy": None}))
+                                                 "pending": None, "old": None, "legacy": None}), encoding="utf-8")
     ws = tmp_path / "ws"
     (ws / "data").mkdir(parents=True)
 
@@ -279,19 +286,19 @@ def test_may_change_results_waits_for_the_click_and_lists_locked_projects(env):
     env.publish("0.5.2", "may-change-results")
     prj = env.ws / "analysis" / "T"
     prj.mkdir(parents=True)
-    (prj / "settings.toml").write_text('[experiment]\ntype = "tumour_volume"\n')
-    (prj / "stats_long.csv").write_text("family,note\nvolume,lock 0123456789ab\n")
-    (prj / "lock_log.csv").write_text("at,action,results_lock,settings_lock,reason\n")
-    (prj / "provenance.json").write_text(json.dumps({"software": {"kerncount": "0.5.1"}}))
+    (prj / "settings.toml").write_text('[experiment]\ntype = "tumour_volume"\n', encoding="utf-8")
+    (prj / "stats_long.csv").write_text("family,note\nvolume,lock 0123456789ab\n", encoding="utf-8")
+    (prj / "lock_log.csv").write_text("at,action,results_lock,settings_lock,reason\n", encoding="utf-8")
+    (prj / "provenance.json").write_text(json.dumps({"software": {"kerncount": "0.5.1"}}), encoding="utf-8")
     same = env.ws / "analysis" / "Same"  # built with the target version: not listed
     same.mkdir()
-    (same / "settings.toml").write_text('[experiment]\ntype = "tumour_volume"\n')
-    (same / "stats_long.csv").write_text("family,note\nvolume,lock 0123456789ab\n")
-    (same / "provenance.json").write_text(json.dumps({"software": {"kerncount": "0.5.2"}}))
+    (same / "settings.toml").write_text('[experiment]\ntype = "tumour_volume"\n', encoding="utf-8")
+    (same / "stats_long.csv").write_text("family,note\nvolume,lock 0123456789ab\n", encoding="utf-8")
+    (same / "provenance.json").write_text(json.dumps({"software": {"kerncount": "0.5.2"}}), encoding="utf-8")
     cells = env.ws / "analysis" / "Cells"  # cell counts: no locked plan
     cells.mkdir()
-    (cells / "settings.toml").write_text("[experiment]\n")
-    (cells / "stats_long.csv").write_text("family,note\nx,lock 0123456789ab\n")
+    (cells / "settings.toml").write_text("[experiment]\n", encoding="utf-8")
+    (cells / "stats_long.csv").write_text("family,note\nx,lock 0123456789ab\n", encoding="utf-8")
 
     u = env.updater()
     u.check_now(force=True)
@@ -404,7 +411,7 @@ def test_settings_toggles_and_env_opt_out(env, monkeypatch):
     env.publish("0.5.2")
     u = env.updater()
     assert u.set_settings({"prepare": False}) == dict(check=True, prepare=False, env_disabled=False)
-    assert json.loads(gui.CONFIG.read_text())["update_prepare"] is False
+    assert json.loads(gui.CONFIG.read_text(encoding="utf-8"))["update_prepare"] is False
     u.check_now(force=True)
     _wait(u)
     s = u.status()
@@ -414,7 +421,7 @@ def test_settings_toggles_and_env_opt_out(env, monkeypatch):
 
     gui.update_config(workspace="/somewhere")  # the workspace setting survives update settings and vice versa
     u.set_settings({"check": False})
-    c = json.loads(gui.CONFIG.read_text())
+    c = json.loads(gui.CONFIG.read_text(encoding="utf-8"))
     assert c["workspace"] == "/somewhere" and c["update_check"] is False and c["update_prepare"] is False
 
     hits = dict(env.srv.hits)
@@ -464,7 +471,7 @@ def test_install_another_version(env):
     msg = u.install_other("0.5.0", True)
     assert "replaces kerncount 0.5.1 the next time" in msg
     assert _wait(u)["ok"] and state.read_state(env.home, env.envs).pending == "0.5.0"
-    assert json.loads(gui.CONFIG.read_text())["update_hold"] == "0.5.0"
+    assert json.loads(gui.CONFIG.read_text(encoding="utf-8"))["update_hold"] == "0.5.0"
 
 
 def test_install_list_offline_is_one_sentence(env):
@@ -510,11 +517,11 @@ def test_locked_projects_without_analysis_folder(tmp_path):
     assert gui_update.locked_projects(tmp_path / "nope", "0.5.2") == []
     prj = tmp_path / "analysis" / "Old"
     prj.mkdir(parents=True)
-    (prj / "settings.toml").write_text('[experiment]\ntype = "tumour_volume"\n')
-    (prj / "stats_long.csv").write_text("family,note\nvolume,lock 0123456789ab\n")
+    (prj / "settings.toml").write_text('[experiment]\ntype = "tumour_volume"\n', encoding="utf-8")
+    (prj / "stats_long.csv").write_text("family,note\nvolume,lock 0123456789ab\n", encoding="utf-8")
     got = gui_update.locked_projects(tmp_path / "analysis", "0.5.2")
     assert got == [dict(name="Old", built_with="unknown", plan_lock="0123456789ab", lock_log=False)]
-    (prj / "stats_long.csv").write_text("family,note\nvolume,\n")  # no results lock: not locked
+    (prj / "stats_long.csv").write_text("family,note\nvolume,\n", encoding="utf-8")  # no results lock: not locked
     assert gui_update.locked_projects(tmp_path / "analysis", "0.5.2") == []
 
 
@@ -567,13 +574,13 @@ def test_release_notes_markdown_has_no_html_passthrough(tmp_path):
     if not node:
         pytest.skip("node not installed")
     script = tmp_path / "md.js"
-    script.write_text(NODE_MD)
+    script.write_text(NODE_MD, encoding="utf-8")
     notes = ["## What's new\n- **faster** `run`\n- see [docs](https://example.org/a)\n\nPlain text.",
              "<script>x()</script>\n<img src=x onerror=y>",
              "[bad](javascript:alert(1)) [ok](https://x.org/\"onmouseover=\"y)",
              "```\n<b>code</b>\n```"]
     r = subprocess.run([node, str(script), str(Path(gui.__file__).with_name("web") / "update.js"), json.dumps(notes)],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     md, evil, links, code = json.loads(r.stdout)
     assert "<h5>What&#39;s new</h5>" in md and "<li><b>faster</b> <code>run</code></li>" in md and "<p>Plain text.</p>" in md

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -166,7 +167,7 @@ def test_sampling_batch_checks_and_missing_reference(tmp_path):
     cond = pd.read_csv(tmp_path / "batch_by_condition.csv").fillna("")
     flagged = cond[cond["well_flag"] == "check"][["n", "treatment"]].values.tolist()
     assert ["n4", "miR-a"] in flagged
-    rep = (tmp_path / "REPORT.txt").read_text()
+    rep = (tmp_path / "REPORT.txt").read_text(encoding="utf-8")
     assert "n2 has no LyoVec" in rep and "plate" not in rep.replace("one plate per n", "").replace(
         "within a plate", "").replace("plate, day", "").replace("Plate-wide", "")
 
@@ -261,15 +262,15 @@ def test_swap_in_keeps_user_files_and_drops_known_outputs(tmp_path):
     for rel, txt in (("stats_long.csv", "old"), ("all_n/old_plot.png", "x"), ("my_notes.txt", "mine"),
                      ("_kept/earlier.txt", "kept before")):
         (final / rel).parent.mkdir(parents=True, exist_ok=True)
-        (final / rel).write_text(txt)
+        (final / rel).write_text(txt, encoding="utf-8")
     tmp.mkdir()
-    (tmp / "stats_long.csv").write_text("new")
+    (tmp / "stats_long.csv").write_text("new", encoding="utf-8")
     kept = fileio.swap_in(tmp, final, known={"stats_long.csv", "all_n/old_plot.png"})
     assert kept == ["my_notes.txt"] and not tmp.exists()
-    assert (final / "stats_long.csv").read_text() == "new"
+    assert (final / "stats_long.csv").read_text(encoding="utf-8") == "new"
     assert not (final / "all_n" / "old_plot.png").exists()  # a known output that is no longer written
-    assert (final / "_kept" / "my_notes.txt").read_text() == "mine"
-    assert (final / "_kept" / "earlier.txt").read_text() == "kept before"
+    assert (final / "_kept" / "my_notes.txt").read_text(encoding="utf-8") == "mine"
+    assert (final / "_kept" / "earlier.txt").read_text(encoding="utf-8") == "kept before"
     assert not any(p.name.startswith(".g1") for p in tmp_path.iterdir())
 
 
@@ -280,9 +281,9 @@ def test_swap_in_reports_a_file_open_in_excel(tmp_path, monkeypatch):
 
     final, tmp = tmp_path / "g2", tmp_path / "g2.tmp"
     final.mkdir()
-    (final / "results.xlsx").write_text("old")
+    (final / "results.xlsx").write_text("old", encoding="utf-8")
     tmp.mkdir()
-    (tmp / "results.xlsx").write_text("new")
+    (tmp / "results.xlsx").write_text("new", encoding="utf-8")
     real = os.replace
 
     def locked(src, dst):  # Windows: renaming a folder with an open file fails
@@ -293,7 +294,8 @@ def test_swap_in_reports_a_file_open_in_excel(tmp_path, monkeypatch):
     monkeypatch.setattr(fileio.os, "replace", locked)
     with pytest.raises(fileio.FolderInUse, match="open in Excel"):
         fileio.swap_in(tmp, final, known={"results.xlsx"})
-    assert (final / "results.xlsx").read_text() == "old" and (tmp / "results.xlsx").read_text() == "new"
+    assert (final / "results.xlsx").read_text(encoding="utf-8") == "old"
+    assert (tmp / "results.xlsx").read_text(encoding="utf-8") == "new"
 
 
 def test_failed_generation_build_leaves_the_old_one(tmp_path, monkeypatch):
@@ -301,16 +303,16 @@ def test_failed_generation_build_leaves_the_old_one(tmp_path, monkeypatch):
 
     final = tmp_path / "generations" / "g1"
     final.mkdir(parents=True)
-    (final / "stats_long.csv").write_text("old")
+    (final / "stats_long.csv").write_text("old", encoding="utf-8")
 
     def boom(out, *a, **k):
-        (out / "half.csv").write_text("half")
+        (out / "half.csv").write_text("half", encoding="utf-8")
         raise RuntimeError("model crashed")
 
     monkeypatch.setattr(generations, "_build_into", boom)
     with pytest.raises(RuntimeError):
         generations.build(tmp_path, dict(name="g1"), None, None, {})
-    assert (final / "stats_long.csv").read_text() == "old"
+    assert (final / "stats_long.csv").read_text(encoding="utf-8") == "old"
     assert not (tmp_path / "generations" / "g1.tmp").exists()
 
 
@@ -318,10 +320,12 @@ def test_atomic_write_keeps_permissions(tmp_path):
     from kerncount import fileio
 
     p = tmp_path / "settings.toml"
-    p.write_text("a = 1\n")
+    p.write_text("a = 1\n", encoding="utf-8")
     p.chmod(0o640)
     fileio.atomic_write(p, "a = 2\n")
-    assert p.read_text() == "a = 2\n" and (p.stat().st_mode & 0o777) == 0o640
+    assert p.read_text(encoding="utf-8") == "a = 2\n"
+    if os.name != "nt":  # Windows has no group/other permission bits: chmod only toggles read-only
+        assert (p.stat().st_mode & 0o777) == 0o640
     assert [x.name for x in tmp_path.iterdir()] == ["settings.toml"]  # no temp file left
 
 
@@ -347,26 +351,44 @@ def test_resolve_raw_prefers_data_and_keeps_symlinks(tmp_path, monkeypatch):
     assert settings.load(prj)["project"]["raw_dir"] == "../../data/exp"
 
 
+def test_settings_template_stores_any_raw_folder_name_as_valid_toml(tmp_path, monkeypatch):
+    import os
+
+    from kerncount import settings
+
+    prj = tmp_path / "prj"
+    prj.mkdir()
+    if os.name != "nt":  # '"' and '\\' are ordinary file-name characters here
+        raw = tmp_path / 'say "hi" \\ bye'
+        settings.write_template(prj, raw)
+        assert settings.load(prj)["project"]["raw_dir"] == '../say "hi" \\ bye'
+    # Windows (simulated): relpath gives backslashes; they are stored as '/', which TOML and pathlib both read back
+    monkeypatch.setattr(os, "sep", "\\")
+    monkeypatch.setattr(os.path, "relpath", lambda a, b: "..\\..\\data\\5d WT")
+    settings.write_template(prj, tmp_path / "x")
+    assert settings.load(prj)["project"]["raw_dir"] == "../../data/5d WT"
+
+
 def test_overwrites_keep_timestamped_backups(tmp_path):
     from kerncount import design, settings
 
     prj = tmp_path / "prj"
     prj.mkdir()
     assert settings.write_template(prj, tmp_path / "raw") is None  # nothing to back up yet
-    (prj / "settings.toml").write_text((prj / "settings.toml").read_text() + "\n# my edit\n")
+    (prj / "settings.toml").write_text((prj / "settings.toml").read_text(encoding="utf-8") + "\n# my edit\n", encoding="utf-8")
     bk = settings.write_template(prj, tmp_path / "raw")
-    assert bk.parent == prj / "_work" / "backups" and "# my edit" in bk.read_text()
-    assert "# my edit" not in (prj / "settings.toml").read_text()
+    assert bk.parent == prj / "_work" / "backups" and "# my edit" in bk.read_text(encoding="utf-8")
+    assert "# my edit" not in (prj / "settings.toml").read_text(encoding="utf-8")
     bk2 = settings.backup(prj, "settings.toml")
     assert bk2 != bk and bk2.exists()  # same second: a second copy, never overwritten
     table = pd.DataFrame(dict(n="n1", treatment="A", image=range(1, 13)))
     s = settings.load(prj)
     design.write_wells_template(prj, table, s)
-    (prj / "wells.csv").write_text((prj / "wells.csv").read_text() + "# hand edit\n")
+    (prj / "wells.csv").write_text((prj / "wells.csv").read_text(encoding="utf-8") + "# hand edit\n", encoding="utf-8")
     assert design.write_wells_template(prj, table, s).name == "wells.new.csv"  # default: never overwrite
     design.write_wells_template(prj, table, s, overwrite=True)
     kept = list((prj / "_work" / "backups").glob("wells_*.csv"))
-    assert len(kept) == 1 and "# hand edit" in kept[0].read_text()
+    assert len(kept) == 1 and "# hand edit" in kept[0].read_text(encoding="utf-8")
 
 
 def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
@@ -376,8 +398,14 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
     from kerncount import segment
 
     pkg, user = tmp_path / "pkg_models", tmp_path / "home_models"
-    pkg.mkdir()
-    pkg.chmod(0o500)  # installed read-only
+    if os.name == "nt":
+        # Windows ignores a folder's read-only bit (chmod can't deny writes there); a folder that cannot be created
+        # or written - below a file - is unwritable in the same way to segment._writable
+        (tmp_path / "blocker").write_bytes(b"")
+        pkg = tmp_path / "blocker" / "pkg_models"
+    else:
+        pkg.mkdir()
+        pkg.chmod(0o500)  # installed read-only
     monkeypatch.setattr(segment, "MODEL_DIR", pkg)
     monkeypatch.setattr(segment, "USER_MODEL_DIR", user)
     monkeypatch.delenv("KERNCOUNT_MODELS", raising=False)
@@ -385,7 +413,7 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
         assert segment.model_cache_dir() == user
         dl = tmp_path / "keras_cache" / "2D_versatile_fluo"
         dl.mkdir(parents=True)
-        (dl / "config.json").write_text("{}")
+        (dl / "config.json").write_text("{}", encoding="utf-8")
         loaded = []
 
         class Fake:
@@ -408,7 +436,8 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
         segment._stardist_model()  # next time: loaded from the user cache, no download
         assert loaded[-1] == str(user)
     finally:
-        pkg.chmod(0o700)
+        if pkg.is_dir():
+            pkg.chmod(0o700)
 
 
 def test_stardist_weights_prefer_the_launchers_shared_folder(tmp_path, monkeypatch):
@@ -429,7 +458,7 @@ def test_stardist_weights_prefer_the_launchers_shared_folder(tmp_path, monkeypat
     assert segment.model_cache_dir() == shared  # writable package folder or not
     for base in (pkg, shared):  # weights in both: the shared copy wins
         (base / "2D_versatile_fluo").mkdir(parents=True)
-        (base / "2D_versatile_fluo" / "config.json").write_text(f'{{"from": "{base.name}"}}')
+        (base / "2D_versatile_fluo" / "config.json").write_text(f'{{"from": "{base.name}"}}', encoding="utf-8")
     loaded = []
 
     class Fake:
@@ -463,7 +492,7 @@ def test_concurrent_lock_writes_do_not_lose_updates(tmp_path):
         t.start()
     for t in ts:
         t.join()
-    data = json.loads((tmp_path / "cutoffs.json").read_text())
+    data = json.loads((tmp_path / "cutoffs.json").read_text(encoding="utf-8"))
     assert sorted(lk["channel"] for lk in data["locks"]) == sorted(f"C{i}" for i in range(16))
     assert all(lk["fields"] == 2 for lk in data["locks"])
     assert [p.name for p in tmp_path.iterdir()] == ["cutoffs.json"]

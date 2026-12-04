@@ -1,6 +1,9 @@
 """Provenance per generation (spec D6, issue 01): source tagging, dev-version stamp, diff_provenance."""
 import json
 import sys
+from pathlib import Path
+
+import pytest
 
 import kerncount
 from kerncount import provenance, settings
@@ -60,12 +63,14 @@ def test_dev_version_stamp(tmp_path, monkeypatch):
     assert provenance.version_string(src) == f"{v}+dev"  # git unavailable: still marked as a dev build
 
 
+@pytest.mark.skipif(Path(kerncount.__file__).parent.parent.name != "src",
+                    reason="kerncount is imported from an installed wheel (site-packages), not this checkout's src/")
 def test_running_from_this_checkout_is_a_dev_build():
     assert provenance.version_string().startswith(kerncount.__version__ + "+dev")
 
 
 def test_lock_hash_from_ready_json_only_under_the_launcher(tmp_path, monkeypatch):
-    (tmp_path / "READY.json").write_text(json.dumps({"lock_sha256": "f" * 64}))
+    (tmp_path / "READY.json").write_text(json.dumps({"lock_sha256": "f" * 64}), encoding="utf-8")
     monkeypatch.delenv("KERNCOUNT_ENVS", raising=False)
     assert provenance.lock_sha256(tmp_path) is None
     monkeypatch.setenv("KERNCOUNT_ENVS", str(tmp_path / "envs"))
@@ -77,7 +82,7 @@ def test_stardist_weights_hash(tmp_path):
     assert provenance.stardist_weights_sha256([tmp_path / "none"]) is None
     m = tmp_path / "2D_versatile_fluo"
     m.mkdir()
-    (m / "config.json").write_text("{}")
+    (m / "config.json").write_text("{}", encoding="utf-8")
     (m / "weights_best.h5").write_bytes(b"w1")
     h1 = provenance.stardist_weights_sha256([tmp_path / "none", m])
     (m / "weights_best.h5").write_bytes(b"w2")
@@ -90,7 +95,7 @@ def test_write_collects_software_libraries_and_settings(tmp_path, monkeypatch):
     out = tmp_path / "g1"
     out.mkdir()
     prov = provenance.write(out, prj)
-    assert json.loads((out / "provenance.json").read_text()) == prov
+    assert json.loads((out / "provenance.json").read_text(encoding="utf-8")) == prov
     sw = prov["software"]
     assert sw["kerncount"].startswith(kerncount.__version__) and sw["launcher"] == "2"
     assert sw["python"] == ".".join(map(str, sys.version_info[:3]))

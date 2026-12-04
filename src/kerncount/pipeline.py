@@ -84,7 +84,7 @@ def _cached(prj: Project, rec, seg_hash: str) -> bool:
     lab, obj, meta = _cache_paths(prj, rec)
     if not (lab.exists() and obj.exists() and meta.exists()):
         return False
-    m = json.loads(meta.read_text())
+    m = json.loads(meta.read_text(encoding="utf-8"))
     sig = _record_sig(rec)
     ok = m.get("seg_hash") == seg_hash and m.get("size") == sig["size"] and m.get("mtime") == sig["mtime"]
     if rec.paths:
@@ -104,14 +104,15 @@ def _segment_folder(prj: Project, recs: list, seg_hash: str, force: bool, counte
     folder_meta.parent.mkdir(parents=True, exist_ok=True)
     diameter = None
     if str(s["segmentation"]["nucleus_diameter_px"]) == "auto":
-        fm = json.loads(folder_meta.read_text()) if folder_meta.exists() else {}
+        fm = json.loads(folder_meta.read_text(encoding="utf-8")) if folder_meta.exists() else {}
         if fm.get("seg_hash") == seg_hash and len(todo) < len(recs):
             diameter = fm["diameter"]
         else:
             ests = [segment.estimate_diameter(imageio.read_record(r).data[seg_ch]) for r in recs]
             ests = [e for e in ests if e]
             diameter = float(np.median(ests)) if ests else None
-            folder_meta.write_text(json.dumps({"seg_hash": seg_hash, "diameter": diameter, "per_image": ests}))
+            folder_meta.write_text(json.dumps({"seg_hash": seg_hash, "diameter": diameter, "per_image": ests}),
+                                   encoding="utf-8")
     done_ids = {id(r) for r in todo}
     for r in recs:
         counter[0] += 1
@@ -133,7 +134,7 @@ def _segment_folder(prj: Project, recs: list, seg_hash: str, force: bool, counte
                     max_value=float(im.max_value))
         if r.paths:
             info["file_numbers"] = list(r.numbers)
-        meta.write_text(json.dumps(info, default=float))
+        meta.write_text(json.dumps(info, default=float), encoding="utf-8")
         log(f"  [{counter[0]:>4}/{total}] {r.n} / {r.treatment} / {r.image:02d}: {len(res.objects)} objects "
             f"(diam {res.info['diameter_used']:.0f}px, {time.time() - t0:.1f}s)")
 
@@ -190,7 +191,7 @@ def run(project_dir: Path, rebuild: list[str] | None = None, resegment: bool = F
         for r in g:
             lab, obj, meta = _cache_paths(prj, r)
             objs = pd.read_csv(obj) if obj.stat().st_size > 1 else pd.DataFrame()
-            loaded.append((r, lab, objs, json.loads(meta.read_text())))
+            loaded.append((r, lab, objs, json.loads(meta.read_text(encoding="utf-8"))))
         ref = classify.folder_reference([o for _, _, o, _ in loaded])
         sheet = []
         for r, lab, objs, info in loaded:
@@ -301,7 +302,7 @@ def build_generations(prj: Project, df: pd.DataFrame, table: pd.DataFrame, rebui
             log(f"  {'WARNING' if vc.blocks else 'note'}: {g['name']}: {vc.summary()}. " + " ".join(vc.lines()))
             g["version_change"] = vc.summary()
         if folder.exists() and not forced:
-            old = json.loads(meta.read_text()) if meta.exists() else {}
+            old = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
             changed = describe_input_changes(old.get("inputs"), inputs)
             if old.get("fingerprint") != g["fingerprint"]:
                 log(f"  WARNING: {g['name']} already exists but counts.csv now gives different values for it "
@@ -447,7 +448,7 @@ def _review_image(prj: Project, r, lab_path: Path, objs: pd.DataFrame, summ: dic
     out = prj.review / _slug(r.n) / _slug(r.treatment) / f"{r.image:02d}.jpg"
     sig = json.dumps([summ, objs["category"].tolist() if len(objs) else [], alpha], sort_keys=True, default=str)
     sig_path = out.with_suffix(".sig")
-    if out.exists() and sig_path.exists() and sig_path.read_text() == sig:
+    if out.exists() and sig_path.exists() and sig_path.read_text(encoding="utf-8") == sig:
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     im = imageio.read_record(r)
@@ -456,7 +457,7 @@ def _review_image(prj: Project, r, lab_path: Path, objs: pd.DataFrame, summ: dic
     sub = summ["qc_flags"] or "no issues flagged"
     img = overlay.render(im.data[prj.seg_channel(im.data.shape[0])], labels, objs, title, sub, alpha)
     img.save(out, quality=int(prj.settings["review"]["jpeg_quality"]))
-    sig_path.write_text(sig)
+    sig_path.write_text(sig, encoding="utf-8")
     return out
 
 

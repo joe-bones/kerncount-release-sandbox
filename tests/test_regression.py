@@ -118,7 +118,7 @@ def test_previous_reference_is_the_newest_older_release(tmp_path):
 
 def test_declared_impact_combines_every_release_since_the_reference(tmp_path):
     log = tmp_path / "CHANGELOG.md"
-    log.write_text(CHANGELOG)
+    log.write_text(CHANGELOG, encoding="utf-8")
     assert reg.declared_impact(log, "0.6.1", "0.6.0") == ("none", [])
     assert reg.declared_impact(log, "0.6.1", "0.5.1") == ("may-change-results", ["0.6.0"])
     assert reg.declared_impact(log, "0.5.1", None) == ("may-change-results", ["0.5.0"])
@@ -130,7 +130,7 @@ def test_declared_impact_combines_every_release_since_the_reference(tmp_path):
 def gate_setup(tmp_path, monkeypatch):
     """A references folder with 0.6.0 and a `run` that writes the given tables instead of running kerncount."""
     log = tmp_path / "CHANGELOG.md"
-    log.write_text(CHANGELOG)
+    log.write_text(CHANGELOG, encoding="utf-8")
     refs = tmp_path / "references"
     _write(refs / "0.6.0", {"cell_count/qc_details.csv": QC})
     produced = {"cell_count/qc_details.csv": QC}
@@ -163,7 +163,7 @@ def test_gate_fails_on_a_difference_declared_as_no_results_impact(gate_setup, ca
     out = capsys.readouterr().out
     assert "::error title=Regression gate::" in out and "'Results impact: none'" in out
     assert "mean_area: 81.25 -> 90" in out
-    md = report.read_text()
+    md = report.read_text(encoding="utf-8")
     assert md.startswith("## Regression gate: FAILED") and "mean_area: 81.25 -> 90" in md and "::error" not in md
 
 
@@ -210,7 +210,7 @@ def tumour_runs(tmp_path_factory):
     perturbed = root / "perturbed"
     shutil.copytree(ds, perturbed)
     s = perturbed / "tumour" / "settings.toml"
-    s.write_text(s.read_text() + "smooth_sigma_um = 4.0\n")   # appended to the [tumour] table
+    s.write_text(s.read_text(encoding="utf-8") + "smooth_sigma_um = 4.0\n", encoding="utf-8")   # appended to the [tumour] table
     reg.run(perturbed, root / "c")
     return root
 
@@ -220,7 +220,7 @@ def test_two_runs_of_the_same_data_are_identical(tumour_runs):
     res = reg.compare(a, b)
     assert res.equal and res.n_tables >= 10, res.report()
     assert (a / "tumour" / "tumours.csv").read_bytes() == (b / "tumour" / "tumours.csv").read_bytes()
-    text = "".join(p.read_text() for p in a.rglob("*.csv"))
+    text = "".join(p.read_text(encoding="utf-8") for p in a.rglob("*.csv"))
     assert str(tumour_runs) not in text and "/private/" not in text   # no absolute paths left
     assert not (a / "tumour" / "review_key.csv").exists()
 
