@@ -347,6 +347,24 @@ def test_resolve_raw_prefers_data_and_keeps_symlinks(tmp_path, monkeypatch):
     assert settings.load(prj)["project"]["raw_dir"] == "../../data/exp"
 
 
+def test_settings_template_stores_any_raw_folder_name_as_valid_toml(tmp_path, monkeypatch):
+    import os
+
+    from kerncount import settings
+
+    prj = tmp_path / "prj"
+    prj.mkdir()
+    if os.name != "nt":  # '"' and '\\' are ordinary file-name characters here
+        raw = tmp_path / 'say "hi" \\ bye'
+        settings.write_template(prj, raw)
+        assert settings.load(prj)["project"]["raw_dir"] == '../say "hi" \\ bye'
+    # Windows (simulated): relpath gives backslashes; they are stored as '/', which TOML and pathlib both read back
+    monkeypatch.setattr(os, "sep", "\\")
+    monkeypatch.setattr(os.path, "relpath", lambda a, b: "..\\..\\data\\5d WT")
+    settings.write_template(prj, tmp_path / "x")
+    assert settings.load(prj)["project"]["raw_dir"] == "../../data/5d WT"
+
+
 def test_overwrites_keep_timestamped_backups(tmp_path):
     from kerncount import design, settings
 

@@ -325,7 +325,9 @@ def write_template(project_dir: Path, raw_dir: Path, template: str | None = None
         raw = os.path.relpath(raw_abs, prj_abs)
     except ValueError:  # different drives on Windows
         raw = str(raw_abs)
-    raw = raw.replace("\\", "/")
+    if os.sep == "\\":
+        raw = raw.replace("\\", "/")  # Windows: C:/data/exp reads back as the same folder and needs no escaping
+    raw = json.dumps(raw, ensure_ascii=False)[1:-1]  # TOML basic-string escapes (a '"' or '\\' in a folder name)
     bk = backup(project_dir, "settings.toml")
     from .fileio import atomic_write
 
