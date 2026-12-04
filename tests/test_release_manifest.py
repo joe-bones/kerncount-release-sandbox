@@ -67,10 +67,10 @@ def assets(tmp_path):
 def _repo(tmp_path, version="0.6.0", init_version=None, changelog=CHANGELOG):
     root = tmp_path / "repo"
     (root / "src" / "kerncount").mkdir(parents=True)
-    (root / "pyproject.toml").write_text(f'[project]\nname = "kerncount"\nversion = "{version}"\n')
+    (root / "pyproject.toml").write_text(f'[project]\nname = "kerncount"\nversion = "{version}"\n', encoding="utf-8")
     (root / "src" / "kerncount" / "__init__.py").write_text(
-        f'"""doc"""\n__version__ = "{init_version or version}"\n')
-    (root / "CHANGELOG.md").write_text(changelog)
+        f'"""doc"""\n__version__ = "{init_version or version}"\n', encoding="utf-8")
+    (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
     return root
 
 
@@ -283,7 +283,7 @@ def test_plain_name(name):
 
 def test_cli_build_writes_assets(assets, tmp_path, monkeypatch):
     log = tmp_path / "CHANGELOG.md"
-    log.write_text(CHANGELOG)
+    log.write_text(CHANGELOG, encoding="utf-8")
     notes = tmp_path / "notes.md"
     rc = rm.main(["build", "--tag", "v0.6.0", "--python", "3.12.16", "--assets", str(assets),
                   "--notes", str(notes), "--published", "2027-01-05", "--changelog", str(log)])
@@ -291,7 +291,7 @@ def test_cli_build_writes_assets(assets, tmp_path, monkeypatch):
     m = json.loads((assets / "latest.json").read_text(encoding="utf-8"))
     assert m["version"] == "0.6.0" and len(m["history"]) == 3
     assert notes.read_text(encoding="utf-8").startswith("Results impact: may change results")
-    sums = (assets / "SHA256SUMS").read_text().splitlines()
+    sums = (assets / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     names = [ln.split("  ", 1)[1] for ln in sums]
     assert names == sorted(p.name for p in assets.iterdir() if p.name != "SHA256SUMS")
     assert "latest.json" in names and "kerncount-0.6.0.tar.gz" in names
@@ -302,7 +302,7 @@ def test_cli_build_writes_assets(assets, tmp_path, monkeypatch):
 
 def test_cli_build_failure_exit_code(assets, tmp_path, capsys):
     log = tmp_path / "CHANGELOG.md"
-    log.write_text(CHANGELOG)
+    log.write_text(CHANGELOG, encoding="utf-8")
     rc = rm.main(["build", "--tag", "v0.9.0", "--python", "3.12.16", "--assets", str(assets),
                   "--changelog", str(log)])
     assert rc == 1 and "::error::" in capsys.readouterr().out
@@ -320,13 +320,13 @@ def test_cli_check(monkeypatch, tmp_path, capsys):
 def test_cli_sums_after_launchers_added(assets, tmp_path, capsys):
     """release.yml: latest.json first, launchers built from it, then SHA256SUMS again over everything."""
     log = tmp_path / "CHANGELOG.md"
-    log.write_text(CHANGELOG)
+    log.write_text(CHANGELOG, encoding="utf-8")
     assert rm.main(["build", "--tag", "v0.6.0", "--python", "3.12.16", "--assets", str(assets),
                     "--changelog", str(log)]) == 0
     (assets / "kerncount.exe").write_bytes(b"exe")
     (assets / "kerncount-mac.zip").write_bytes(b"zip")
     assert rm.main(["sums", "--assets", str(assets)]) == 0
-    names = [ln.split("  ", 1)[1] for ln in (assets / "SHA256SUMS").read_text().splitlines()]
+    names = [ln.split("  ", 1)[1] for ln in (assets / "SHA256SUMS").read_text(encoding="utf-8").splitlines()]
     assert "kerncount.exe" in names and "kerncount-mac.zip" in names and "latest.json" in names
     (assets / "kerncount-0.6.0-py3-none-any.whl").write_bytes(b"swapped")
     assert rm.main(["sums", "--assets", str(assets)]) == 1

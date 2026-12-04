@@ -43,7 +43,7 @@ def env(tmp_path, monkeypatch):
     # current version 0.5.0 is installed and READY (StarDist not tested there)
     write_ready(envs / "0.5.0")
     (home / "state.json").write_text(json.dumps({"schema": "kerncount.state/1", "current": "0.5.0",
-                                                 "pending": None, "old": None, "legacy": None}))
+                                                 "pending": None, "old": None, "legacy": None}), encoding="utf-8")
 
     class E:
         pass
@@ -74,7 +74,7 @@ def test_prepare_happy_path(env):
     dl = env.home / "downloads" / "0.5.1"
     assert (dl / rel.wheel.name).is_file()
     assert (dl / rel.lock_for(release.platform_key()).name).is_file()
-    assert json.loads((dl / "latest.json").read_text())["version"] == "0.5.1"
+    assert json.loads((dl / "latest.json").read_text(encoding="utf-8"))["version"] == "0.5.1"
     assert not list(dl.glob("*.part"))
     calls = uv_calls(env.log)
     # never a system Python (amendment); nothing outside <home>: no python3.12 on PATH, no Windows registry entry
@@ -172,7 +172,7 @@ def test_prepare_replaces_only_its_own_interrupted_folder(env):
     (env.envs / "0.4.0").mkdir()  # an interrupted attempt at something else
     torn = env.envs / "0.4.5"
     torn.mkdir()
-    (torn / "READY.json").write_text('{"schema": "kerncount.ready/1", "ver')  # torn READY = not ready
+    (torn / "READY.json").write_text('{"schema": "kerncount.ready/1", "ver', encoding="utf-8")  # torn READY = not ready
     r = _prep(env, rel)
     assert r.ok, r.detail
     assert (env.envs / "0.4.0").exists() and torn.exists()  # not ours: the launcher deletes them at its start
@@ -185,7 +185,8 @@ def test_leftover_not_removed_while_a_launcher_installs(env):
     code = ("import sys, time; sys.path.insert(0, %r); from kerncount.update import prepare; "
             "l = prepare._install_lock(__import__('pathlib').Path(sys.argv[1])); assert l.acquire(); "
             "print('locked', flush=True); time.sleep(30)") % str(SRC)
-    p = subprocess.Popen([sys.executable, "-c", code, str(env.home)], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, "-c", code, str(env.home)], stdout=subprocess.PIPE, text=True,
+                         encoding="utf-8")
     try:
         assert p.stdout.readline().strip() == "locked"
         r = _prep(env, env.release())
@@ -220,7 +221,7 @@ def test_finalize_failure_then_refresh(env, monkeypatch, mode, code_msg):
     assert not (env.envs / "0.5.1").exists()
     assert state.read_prepare(env.home).refresh == {"0.5.1": True}
     monkeypatch.setenv("FAKE_FINALIZE", "ok")
-    open(env.log, "w").close()
+    open(env.log, "w", encoding="utf-8").close()
     r = _prep(env, rel)
     assert r.ok
     calls = uv_calls(env.log)
@@ -256,7 +257,7 @@ def test_retry_budget(env, monkeypatch):
     monkeypatch.setenv("FAKE_UV_FAIL", "sync")
     for i in range(3):
         assert not _prep(env, rel).ok
-    open(env.log, "w").close()
+    open(env.log, "w", encoding="utf-8").close()
     r = _prep(env, rel)
     assert not r.ok and "couldn't be installed automatically" in r.message and not uv_calls(env.log)
     state.reset_budget("0.5.1", env.home)  # "Try again"
@@ -290,7 +291,8 @@ def test_second_window_cannot_prepare_same_version(env):
     code = ("import sys, time; sys.path.insert(0, %r); from kerncount.update import prepare; "
             "from pathlib import Path; l = prepare._prepare_lock(Path(sys.argv[1]), '0.5.1'); assert l.acquire(); "
             "print('locked', flush=True); time.sleep(30)") % str(SRC)
-    p = subprocess.Popen([sys.executable, "-c", code, str(env.home)], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, "-c", code, str(env.home)], stdout=subprocess.PIPE, text=True,
+                         encoding="utf-8")
     try:
         assert p.stdout.readline().strip() == "locked"
         r = _prep(env, rel)
@@ -391,7 +393,7 @@ def _copy_dist(name: str, prefix: Path, link: bool = False) -> tuple[str, str]:
     di = next(d for d in site.glob("*.dist-info")
               if finalize._norm(d.name[: -len(".dist-info")].rpartition("-")[0]) == name)
     dest_site = _site(prefix)
-    for row in csv.reader(io.StringIO((di / "RECORD").read_text())):
+    for row in csv.reader(io.StringIO((di / "RECORD").read_text(encoding="utf-8"))):
         if not row or not row[0]:
             continue
         src = Path(os.path.normpath(site / row[0]))
@@ -411,12 +413,12 @@ def _fake_kerncount(prefix: Path, version: str):
              f"kerncount-{version}.dist-info/INSTALLER": "uv\n"}
     rows = []
     for rel, text in files.items():
-        (site / rel).write_text(text)
+        (site / rel).write_text(text, encoding="utf-8")
         rows.append([rel, _record_hash(text.encode()), str(len(text.encode()))])
     rows.append([f"kerncount-{version}.dist-info/RECORD", "", ""])
     buf = io.StringIO()
     csv.writer(buf, lineterminator="\n").writerows(rows)
-    (di / "RECORD").write_text(buf.getvalue())
+    (di / "RECORD").write_text(buf.getvalue(), encoding="utf-8")
 
 
 def _prefix(tmp_path, link_cache: Path | None = None):
@@ -427,7 +429,7 @@ def _prefix(tmp_path, link_cache: Path | None = None):
     paths.venv_python(prefix).parent.mkdir(parents=True, exist_ok=True)
     paths.venv_python(prefix).touch()  # a READY.json counts only next to the venv's interpreter
     lock = tmp_path / "lock.txt"
-    lock.write_text(f"# uv pip compile\ntifffile=={tver} \\\n    --hash=sha256:{'a' * 64}\n    # via kerncount\n")
+    lock.write_text(f"# uv pip compile\ntifffile=={tver} \\\n    --hash=sha256:{'a' * 64}\n    # via kerncount\n", encoding="utf-8")
     wheel = tmp_path / "kerncount-0.0.1-py3-none-any.whl"
     wheel.write_bytes(b"wheel bytes")
     return prefix, lock, wheel
@@ -436,7 +438,8 @@ def _prefix(tmp_path, link_cache: Path | None = None):
 def _run_finalize(prefix, lock, wheel, *extra):
     return subprocess.run([sys.executable, "-P", "-m", "kerncount.update.finalize", "--prefix", str(prefix),
                            "--lock", str(lock), "--wheel", str(wheel), *extra],
-                          env=dict(os.environ, PYTHONPATH=str(SRC)), capture_output=True, text=True, timeout=600)
+                          env=dict(os.environ, PYTHONPATH=str(SRC), PYTHONIOENCODING="utf-8"), capture_output=True, text=True,
+                          encoding="utf-8", timeout=600)
 
 
 def test_finalize_cli_ok_on_dev_venv_files(tmp_path):
@@ -479,10 +482,10 @@ def test_finalize_detects_damage_in_hardlinked_cache(tmp_path):
     os.link(cache / "mod.py", site / "demo" / "mod.py")
     di = site / "demo-1.0.dist-info"
     di.mkdir()
-    (di / "METADATA").write_text("Name: demo\nVersion: 1.0\n")
+    (di / "METADATA").write_text("Name: demo\nVersion: 1.0\n", encoding="utf-8")
     (di / "RECORD").write_text(f"demo/mod.py,{_record_hash(good)},{len(good)}\n"
                                f"demo-1.0.dist-info/METADATA,{_record_hash((di / 'METADATA').read_bytes())},\n"
-                               "demo-1.0.dist-info/RECORD,,\n")
+                               "demo-1.0.dist-info/RECORD,,\n", encoding="utf-8")
     assert finalize.check_record(di, prefix) == (2, [])
     with open(cache / "mod.py", "r+b") as fh:  # damage the cache entry in place
         fh.seek(10)
@@ -502,7 +505,7 @@ def test_finalize_record_problems(tmp_path):
         f"short.py,{_record_hash(b'abc')},99\n"
         f"../../../../../outside.txt,{_record_hash(b'x')},1\n"
         f"short.py,md5=abc,3\n"
-        "nohash.pyc,,\n")
+        "nohash.pyc,,\n", encoding="utf-8")
     n, problems = finalize.check_record(di, prefix)
     text = "\n".join(problems)
     assert "missing.py is missing" in text and "wrong size" in text and "outside the environment" in text
@@ -513,13 +516,13 @@ def test_finalize_record_problems(tmp_path):
 
 def test_finalize_lock_vs_installed(tmp_path):
     prefix, lock, wheel = _prefix(tmp_path)
-    lock.write_text(lock.read_text() + "numpy==1.0.0 \\\n    --hash=sha256:" + "b" * 64 + "\n"
-                    "tifffile==0.0.0 ; python_version < '3'\n")  # marker that doesn't apply: ignored
+    lock.write_text(lock.read_text(encoding="utf-8") + "numpy==1.0.0 \\\n    --hash=sha256:" + "b" * 64 + "\n"
+                    "tifffile==0.0.0 ; python_version < '3'\n", encoding="utf-8")  # marker that doesn't apply: ignored
     checked, problems = finalize.verify_environment(prefix, lock, "0.0.1")
     assert problems == ["numpy==1.0.0 from the lock is not installed"]
     checked, problems = finalize.verify_environment(prefix, lock, "0.0.2")
     assert "kerncount 0.0.1 is installed, expected 0.0.2" in problems
-    lock.write_text("")
+    lock.write_text("", encoding="utf-8")
     assert any("not in the lock" in p for p in finalize.verify_environment(prefix, lock, "0.0.1")[1])
 
 

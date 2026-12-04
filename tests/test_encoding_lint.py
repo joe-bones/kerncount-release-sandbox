@@ -84,3 +84,12 @@ def test_every_text_file_access_in_the_package_names_its_encoding():
         for line, what in violations(f.read_text(encoding="utf-8")):
             found.append(f"{f.relative_to(PKG).as_posix()}:{line}: {what} without encoding=")
     assert not found, "\n".join(found)
+
+
+def test_the_tests_name_their_encodings_too():
+    """So the suite runs the same on a cp1252 Windows runner (it reads the UTF-8 web files and reports)."""
+    found = []
+    for f in sorted(Path(__file__).parent.rglob("*.py")):
+        for line, what in violations(f.read_text(encoding="utf-8")):
+            found.append(f"tests/{f.relative_to(Path(__file__).parent).as_posix()}:{line}: {what} without encoding=")
+    assert not found, "\n".join(found)

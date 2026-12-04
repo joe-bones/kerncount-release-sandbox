@@ -31,7 +31,7 @@ def _release(version: str, history) -> dict:
 def _cache(home: Path, version: str, history) -> None:
     home.mkdir(parents=True, exist_ok=True)
     (home / update_check.CACHE_NAME).write_text(json.dumps(
-        {"schema": update_check.CACHE_SCHEMA, "checked_ts": 1.0, "release": _release(version, history)}))
+        {"schema": update_check.CACHE_SCHEMA, "checked_ts": 1.0, "release": _release(version, history)}), encoding="utf-8")
 
 
 def _prov(folder: Path, version: str | None, settings: dict | None = None) -> None:
@@ -39,7 +39,7 @@ def _prov(folder: Path, version: str | None, settings: dict | None = None) -> No
     doc = {"software": {"kerncount": version}} if version else {}
     if settings is not None:
         doc["settings"] = settings
-    (folder / "provenance.json").write_text(json.dumps(doc))
+    (folder / "provenance.json").write_text(json.dumps(doc), encoding="utf-8")
 
 
 @pytest.fixture()
@@ -80,7 +80,7 @@ def test_history_from_the_installed_versions_latest_json_when_the_check_cache_is
     _prov(tmp_path, "0.5.0")
     d = home / "downloads" / RUNNING
     d.mkdir(parents=True)
-    (d / "latest.json").write_text(json.dumps(_release(RUNNING, NONE_HIST)))
+    (d / "latest.json").write_text(json.dumps(_release(RUNNING, NONE_HIST)), encoding="utf-8")
     v = version_gate.check(tmp_path)
     assert not v.blocks and v.history_source == f"downloads/{RUNNING}/latest.json"
 
@@ -196,7 +196,7 @@ def test_a_plan_change_and_a_version_change_are_reported_together(tmp_path, home
     _prov(prj, "0.5.0")
     _cache(home, "0.5.2", MAY_HIST)
     p = prj / "settings.toml"
-    p.write_text(p.read_text().replace("mid_section_um = 20.0", "mid_section_um = 30.0"))
+    p.write_text(p.read_text(encoding="utf-8").replace("mid_section_um = 20.0", "mid_section_um = 30.0"), encoding="utf-8")
     with pytest.raises(SystemExit) as e:
         cli.main(["run", "T"])
     assert "settings.toml now has plan" in str(e.value) and "0.5.0 -> 0.5.2" in str(e.value)
@@ -310,19 +310,19 @@ def test_cell_count_projects_only_warn_and_note_it_in_the_generation(tmp_path, h
     prj.mkdir()
     settings.write_template(prj, raw)
     sp = prj / "settings.toml"
-    sp.write_text(settings_form.update_text(sp.read_text(), settings_form.coerce({
+    sp.write_text(settings_form.update_text(sp.read_text(encoding="utf-8"), settings_form.coerce({
         "channels": {"files": "interleaved", "file_order": "Ki67, DAPI", "segment": "DAPI"},
-        "segmentation": {"backend": "classical"}})))
+        "segmentation": {"backend": "classical"}})), encoding="utf-8")
     discover.write_layout(discover.scan(raw, files="interleaved", n_channels=2), prj / "layout.csv")
     pipeline.run(prj, no_review=True)
     g1 = prj / "generations" / "g1"
-    prov = json.loads((g1 / "provenance.json").read_text())
+    prov = json.loads((g1 / "provenance.json").read_text(encoding="utf-8"))
     prov["software"]["kerncount"] = "0.4.2"
-    (g1 / "provenance.json").write_text(json.dumps(prov))
+    (g1 / "provenance.json").write_text(json.dumps(prov), encoding="utf-8")
     capsys.readouterr()
     pipeline.regenerate(prj)  # not rebuilt: a warning naming the rebuild command
     out = capsys.readouterr().out
     assert "WARNING: g1: kerncount 0.4.2 ->" in out and "may change results" in out and "--rebuild g1" in out
     pipeline.regenerate(prj, rebuild=["g1"])  # rebuilt: never blocked; the README notes the earlier version
-    assert "previously built with another version: kerncount 0.4.2 ->" in (g1 / "README.txt").read_text()
+    assert "previously built with another version: kerncount 0.4.2 ->" in (g1 / "README.txt").read_text(encoding="utf-8")
     assert not (prj / lock_log.LOG).exists()

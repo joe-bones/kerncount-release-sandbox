@@ -308,7 +308,7 @@ def test_web_layout_view_and_results_stay_usable_when_the_drive_is_not_mounted(t
     prj.mkdir()
     s = _settings(prj, f"[project]\nraw_dir = {toml_value(str(raw))}\n")  # a Windows path has backslashes
     discover.write_layout(lay.scan(raw, s), prj / "layout.csv", ",")
-    (prj / "stats_long.csv").write_text("x\n1\n")
+    (prj / "stats_long.csv").write_text("x\n1\n", encoding="utf-8")
     ext.rename(tmp_path / "drive" / "gone")
     info = gui_tumour.layout_info(prj)
     assert any("not available" in p for p in info["problems"]) and len(info["rows"]) == 2

@@ -47,7 +47,7 @@ def test_gui_import_path_is_stdlib_only():
             "bad = [m for m in ('numpy', 'pandas', 'scipy', 'skimage', 'PIL', 'tensorflow') if m in sys.modules]; "
             "print(bad); sys.exit(1 if bad else 0)")
     env = dict(os.environ, PYTHONPATH=str(SRC))
-    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -206,7 +206,7 @@ def test_log_lines(home):
     log.log_event("ready", "x", home, actor="launcher")
     with open(home / "update.log", "ab") as fh:
         fh.write(b"torn line without tabs\n")
-    lines = (home / "update.log").read_text().splitlines()
+    lines = (home / "update.log").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3
     t, actor, event, detail = lines[0].split("\t")
     assert len(t) == 20 and t.endswith("Z") and t[10] == "T"
@@ -218,7 +218,7 @@ def test_log_lines(home):
 
 def test_log_never_raises(tmp_path):
     f = tmp_path / "file"
-    f.write_text("")
+    f.write_text("", encoding="utf-8")
     log.log_event("x", "y", home=f / "sub")  # home is not a folder: silently ignored
 
 
@@ -492,7 +492,7 @@ def test_check_garbage_cache_means_never_checked(home, server, garbage):
 def test_check_future_timestamp_is_stale(home, server):
     make_release(server.root / "rel", "0.5.0")
     (home / "update-check.json").write_text(json.dumps({"schema": "kerncount.update-check/1",
-                                                        "checked_ts": time.time() + 30 * 86400}))
+                                                        "checked_ts": time.time() + 30 * 86400}), encoding="utf-8")
     assert not check.check(home=home, installed="0.4.9").from_cache
 
 
@@ -556,7 +556,7 @@ def test_check_in_background(home, server):
 # ---------------------------------------------------------------- state.json
 
 def _write(p: Path, obj):
-    p.write_text(json.dumps(obj) if not isinstance(obj, (bytes, str)) else obj if isinstance(obj, str) else "")
+    p.write_text(json.dumps(obj) if not isinstance(obj, (bytes, str)) else obj if isinstance(obj, str) else "", encoding="utf-8")
 
 
 def test_state_read_valid_bak_and_reconstruct(home):
@@ -565,7 +565,7 @@ def test_state_read_valid_bak_and_reconstruct(home):
     write_ready(envs / "0.6.0")
     (envs / "0.7.0").mkdir()  # interrupted attempt: no READY.json
     (envs / "0.8.0").mkdir()
-    (envs / "0.8.0" / "READY.json").write_text('{"schema": "kerncount.ready/1", "vers')  # torn READY
+    (envs / "0.8.0" / "READY.json").write_text('{"schema": "kerncount.ready/1", "vers', encoding="utf-8")  # torn READY
     write_ready(envs / "0.9.0", version="0.9.1")  # READY of another version: not valid here
     (envs / "junk").mkdir()
 
@@ -574,15 +574,15 @@ def test_state_read_valid_bak_and_reconstruct(home):
 
     (home / "state.json").write_bytes(b"\x00\x00garbage")
     (home / "state.json.bak").write_text(json.dumps({"schema": "kerncount.state/1", "current": "0.5.0",
-                                                     "pending": None, "old": None, "legacy": None}))
+                                                     "pending": None, "old": None, "legacy": None}), encoding="utf-8")
     st = state.read_state(home, envs)
     assert (st.source, st.current) == ("bak", "0.5.0")
 
-    (home / "state.json.bak").write_text("{}")
+    (home / "state.json.bak").write_text("{}", encoding="utf-8")
     assert state.read_state(home, envs).source == "reconstructed"
 
     (home / "state.json").write_text(json.dumps({"schema": "kerncount.state/1", "current": "0.6.0",
-                                                 "pending": None, "old": "0.5.0", "legacy": "/x/kce"}))
+                                                 "pending": None, "old": "0.5.0", "legacy": "/x/kce"}), encoding="utf-8")
     st = state.read_state(home, envs)
     assert (st.source, st.current, st.old, st.legacy) == ("state", "0.6.0", "0.5.0", "/x/kce")
     assert state.read_state(home / "empty", home / "noenvs").source == "empty"
@@ -596,7 +596,7 @@ def test_stale_bak_takes_current_from_the_version_folders(home, bak_current):
     write_ready(envs / "0.5.0")
     (home / "state.json").write_bytes(b"\x00{not json")
     (home / "state.json.bak").write_text(json.dumps({"schema": "kerncount.state/1", "current": bak_current,
-                                                     "pending": None, "old": None, "legacy": None}))
+                                                     "pending": None, "old": None, "legacy": None}), encoding="utf-8")
     st = state.read_state(home, envs)
     assert (st.source, st.current) == ("bak", "0.5.0")
 
@@ -610,7 +610,7 @@ def test_stale_bak_takes_current_from_the_version_folders(home, bak_current):
 ])
 def test_state_invalid_content_falls_back(home, bad):
     write_ready(home / "versions" / "0.5.0")
-    (home / "state.json").write_text(json.dumps(bad))
+    (home / "state.json").write_text(json.dumps(bad), encoding="utf-8")
     assert state.read_state(home).source == "reconstructed"
 
 
@@ -620,15 +620,15 @@ def test_set_pending_changes_only_pending(home):
     write_ready(envs / "0.6.0")
     orig = {"schema": "kerncount.state/1", "current": "0.5.0", "pending": None, "old": "0.4.0",
             "legacy": "C:\\kce", "launcher_note": {"keep": True}}
-    (home / "state.json").write_text(json.dumps(orig))
+    (home / "state.json").write_text(json.dumps(orig), encoding="utf-8")
     state.set_pending("0.6.0", home, envs)
-    new = json.loads((home / "state.json").read_text())
+    new = json.loads((home / "state.json").read_text(encoding="utf-8"))
     assert new == {**orig, "pending": "0.6.0"}
-    assert json.loads((home / "state.json.bak").read_text()) == orig  # last good copy
+    assert json.loads((home / "state.json.bak").read_text(encoding="utf-8")) == orig  # last good copy
     assert not (home / "state.json.tmp").exists()
     state.set_pending(None, home, envs)
-    assert json.loads((home / "state.json").read_text())["pending"] is None
-    assert json.loads((home / "state.json.bak").read_text())["pending"] == "0.6.0"
+    assert json.loads((home / "state.json").read_text(encoding="utf-8"))["pending"] is None
+    assert json.loads((home / "state.json.bak").read_text(encoding="utf-8"))["pending"] == "0.6.0"
     assert any(e["event"] == "pending" for e in log.tail(home=home))
 
 
@@ -636,7 +636,7 @@ def test_set_pending_refuses_unready_or_current(home):
     envs = home / "versions"
     write_ready(envs / "0.5.0")
     (envs / "0.6.0").mkdir()
-    (home / "state.json").write_text(json.dumps({"schema": "kerncount.state/1", "current": "0.5.0"}))
+    (home / "state.json").write_text(json.dumps({"schema": "kerncount.state/1", "current": "0.5.0"}), encoding="utf-8")
     with pytest.raises(state.StateError, match="not ready"):
         state.set_pending("0.6.0", home, envs)
     with pytest.raises(state.StateError, match="already"):
@@ -650,11 +650,11 @@ def test_garbage_state_never_overwrites_good_backup(home):
     write_ready(envs / "0.5.0")
     write_ready(envs / "0.6.0")
     good = {"schema": "kerncount.state/1", "current": "0.5.0", "pending": None, "old": None, "legacy": None}
-    (home / "state.json.bak").write_text(json.dumps(good))
-    (home / "state.json").write_text('{"schema": "kerncount.st')  # torn by a power cut
+    (home / "state.json.bak").write_text(json.dumps(good), encoding="utf-8")
+    (home / "state.json").write_text('{"schema": "kerncount.st', encoding="utf-8")  # torn by a power cut
     state.set_pending("0.6.0", home, envs)
-    assert json.loads((home / "state.json.bak").read_text()) == good
-    assert json.loads((home / "state.json").read_text())["current"] == "0.5.0"  # from .bak, not invented
+    assert json.loads((home / "state.json.bak").read_text(encoding="utf-8")) == good
+    assert json.loads((home / "state.json").read_text(encoding="utf-8"))["current"] == "0.5.0"  # from .bak, not invented
 
 
 def test_set_pending_from_reconstruction(home):
@@ -671,7 +671,7 @@ def test_set_pending_from_reconstruction(home):
 def test_state_lock_blocks_other_process(home):
     code = ("import sys, time; sys.path.insert(0, %r); from kerncount.update import state; "
             "l = state.lock(sys.argv[1]); l.acquire(); print('locked', flush=True); time.sleep(30)") % str(SRC)
-    p = subprocess.Popen([sys.executable, "-c", code, str(home)], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, "-c", code, str(home)], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         assert p.stdout.readline().strip() == "locked"
         with pytest.raises(_fs.LockTimeout):
@@ -707,7 +707,7 @@ def test_read_ready_validation(tmp_path):
     for bad in ('{"schema": "kerncount.ready/1", "version": "0.5.0"}', "", "[]",
                 json.dumps({"schema": "kerncount.ready/1", "version": "0.5.0", "files_checked": 1,
                             "selftest": {"classical_count": "12", "stardist": None}})):
-        (f / "READY.json").write_text(bad)
+        (f / "READY.json").write_text(bad, encoding="utf-8")
         assert state.read_ready(f) is None
 
 
@@ -725,7 +725,7 @@ def test_prepare_json_budget_refresh_declined(home):
     state.reset_budget("0.5.1", home)
     p = state.read_prepare(home)
     assert p.attempts_left("0.5.1") == 3 and p.refresh == {"0.5.1": True} and p.declined == ["0.6.0"]
-    d = json.loads((home / "prepare.json").read_text())
+    d = json.loads((home / "prepare.json").read_text(encoding="utf-8"))
     assert d["schema"] == "kerncount.prepare/1" and set(d) >= {"attempts", "refresh", "declined"}
     state.set_declined("0.6.0", False, home)
     assert state.read_prepare(home).declined == []
@@ -736,11 +736,11 @@ def test_prepare_json_garbage(home):
     assert state.read_prepare(home).attempts == {}
     (home / "prepare.json").write_text(json.dumps({
         "schema": "kerncount.prepare/1", "attempts": {"0.5.1": 2, "../x": 1, "0.5.2": "many", "0.5.3": True},
-        "refresh": {"0.5.1": "yes", "0.5.2": True}, "declined": ["0.6.0", 7, "rm -rf"]}))
+        "refresh": {"0.5.1": "yes", "0.5.2": True}, "declined": ["0.6.0", 7, "rm -rf"]}), encoding="utf-8")
     p = state.read_prepare(home)
     assert p.attempts == {"0.5.1": 2} and p.refresh == {"0.5.2": True} and p.declined == ["0.6.0"]
-    (home / "prepare.json").write_text("{")
-    (home / "prepare.json.bak").write_text(json.dumps({"schema": "kerncount.prepare/1", "attempts": {"0.5.1": 3}}))
+    (home / "prepare.json").write_text("{", encoding="utf-8")
+    (home / "prepare.json.bak").write_text(json.dumps({"schema": "kerncount.prepare/1", "attempts": {"0.5.1": 3}}), encoding="utf-8")
     assert state.read_prepare(home).attempts_left("0.5.1") == 0  # a torn file can't reset the budget
 
 
@@ -766,7 +766,7 @@ def test_atomic_write_failure_keeps_old(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
         _fs.write_json_atomic(p, {"a": 2})
-    assert json.loads(p.read_text()) == {"a": 1} and not p.with_name("s.json.tmp").exists()
+    assert json.loads(p.read_text(encoding="utf-8")) == {"a": 1} and not p.with_name("s.json.tmp").exists()
 
 
 def test_retry_on_windows_permission_error(monkeypatch):

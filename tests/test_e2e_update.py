@@ -202,7 +202,7 @@ class Tools:
                                                                        if p != "statsmodels"])}
         self.launcher_src = self._launcher_src()
         self.uv_toml = self.work / "uv.toml"
-        self.uv_toml.write_text(f"no-index = true\nfind-links = [{json.dumps(str(self.wheelhouse))}]\n")
+        self.uv_toml.write_text(f"no-index = true\nfind-links = [{json.dumps(str(self.wheelhouse))}]\n", encoding="utf-8")
 
     def _wheelhouse(self) -> Path:
         committed = (ROOT / "locks" / f"lock-{self.platform}.txt").read_text("utf-8")
@@ -214,8 +214,8 @@ class Tools:
             return wh
         shutil.rmtree(wh, ignore_errors=True)
         wh.mkdir(parents=True)
-        (wh / "constraints.txt").write_text("\n".join(pins) + "\n")
-        (wh / "requirements.in").write_text("\n".join(SELFTEST_PKGS) + "\n")
+        (wh / "constraints.txt").write_text("\n".join(pins) + "\n", encoding="utf-8")
+        (wh / "requirements.in").write_text("\n".join(SELFTEST_PKGS) + "\n", encoding="utf-8")
         try:
             # the self-test closure at the committed lock's versions (PyPI), then its wheels
             _run([self.uv, "pip", "compile", wh / "requirements.in", "-c", wh / "constraints.txt", "--python",
@@ -226,18 +226,18 @@ class Tools:
                  env=self.uv_env(offline=False))
         except AssertionError as e:
             pytest.fail(f"filling the wheelhouse needs PyPI once: {e}")
-        (wh / "COMPLETE").write_text("ok\n")
+        (wh / "COMPLETE").write_text("ok\n", encoding="utf-8")
         return wh
 
     def _lock(self, name: str, pkgs) -> Path:
         d = self.work / "locks"
         d.mkdir(exist_ok=True)
         req = d / f"{name}.in"
-        req.write_text("\n".join(pkgs) + "\n")
+        req.write_text("\n".join(pkgs) + "\n", encoding="utf-8")
         out = d / f"{name}.txt"
         _run([self.uv, "pip", "compile", req, "--offline", "--no-index", "--find-links", self.wheelhouse,
               "--generate-hashes", "--python", self.python, "-q", "-o", out], env=self.uv_env())
-        assert "--hash=sha256:" in out.read_text()
+        assert "--hash=sha256:" in out.read_text(encoding="utf-8")
         return out
 
     def _launcher_src(self) -> Path:
@@ -255,7 +255,7 @@ class Tools:
         b = self.launcher_src / "bundle"
         for f in b.iterdir():
             f.unlink()
-        rel = json.loads((release_dir / "latest.json").read_text())
+        rel = json.loads((release_dir / "latest.json").read_text(encoding="utf-8"))
         shutil.copy2(release_dir / "latest.json", b / "latest.json")
         for key in ["wheel", *(f"lock-{p}" for p in PLATFORMS)]:
             shutil.copy2(release_dir / rel["files"][key]["name"], b / rel["files"][key]["name"])
@@ -332,7 +332,7 @@ def make_release(tools: Tools, folder: Path, version: str, impacts: dict[str, st
         if p == tools.platform:
             shutil.copy2(tools.locks[lock], folder / f"lock-{p}.txt")
         else:
-            (folder / f"lock-{p}.txt").write_text(f"# end-to-end test: no packages for {p}\n")
+            (folder / f"lock-{p}.txt").write_text(f"# end-to-end test: no packages for {p}\n", encoding="utf-8")
     rm = _release_manifest()
     sections = rm.parse_changelog(changelog(impacts))
     manifest = rm.build_manifest(f"v{version}", sections, folder, tools.python_version)
@@ -345,7 +345,7 @@ def make_release(tools: Tools, folder: Path, version: str, impacts: dict[str, st
 
 def publish(server_root: Path, release_dir: Path, latest: bool = True) -> dict:
     """GitHub's layout under KERNCOUNT_UPDATE_URL: download/<tag>/<asset>, latest/download/latest.json."""
-    rel = json.loads((release_dir / "latest.json").read_text())
+    rel = json.loads((release_dir / "latest.json").read_text(encoding="utf-8"))
     tagdir = server_root / "download" / rel["tag"]
     tagdir.mkdir(parents=True, exist_ok=True)
     for f in release_dir.iterdir():
@@ -607,14 +607,14 @@ def test_update_end_to_end(kc, tools, tmp_path):
     switches, 0.0.2 passes its health check, 0.0.1 and downloads/0.0.1 are deleted."""
     publish(kc.server_root, make_release(tools, tmp_path / "r2", "0.0.2", {"0.0.2": "none", "0.0.1": "none"}))
     port = kc.first_start()
-    r1 = json.loads((kc.envs / "0.0.1" / "READY.json").read_text())
+    r1 = json.loads((kc.envs / "0.0.1" / "READY.json").read_text(encoding="utf-8"))
     assert r1["platform"] == tools.platform and r1["selftest"]["classical_count"] >= 9 and r1["files_checked"] > 1000
 
     # D1: prepared in the background without a click
     kc.wait_for("0.0.2 pending", lambda: kc.state()["pending"] == "0.0.2")
     assert kc.version_folders() == ["0.0.1", "0.0.2"]
-    r2 = json.loads((kc.envs / "0.0.2" / "READY.json").read_text())
-    assert r2["wheel_sha256"] == json.loads((tmp_path / "r2" / "latest.json").read_text())["files"]["wheel"]["sha256"]
+    r2 = json.loads((kc.envs / "0.0.2" / "READY.json").read_text(encoding="utf-8"))
+    assert r2["wheel_sha256"] == json.loads((tmp_path / "r2" / "latest.json").read_text(encoding="utf-8"))["files"]["wheel"]["sha256"]
     assert kc.server.hits.get("/download/v0.0.2/kerncount-0.0.2-py3-none-any.whl") == 1
     assert kc.server.hits.get(f"/download/v0.0.2/lock-{tools.platform}.txt") == 1
     assert (kc.home / "downloads" / "0.0.2" / "latest.json").is_file()
@@ -703,7 +703,7 @@ def test_new_version_crashing_at_start_is_rolled_back(kc, tools, tmp_path):
     s = kc.wait_for("first check after the rollback", lambda: kc.check_done(port))
     assert any(n["kind"] == "rolled-back" and n["version"] == "0.0.2" for n in s["notices"])
     assert s["rolled_back"] == "0.0.2" and s["auto"] == "it failed to start before"
-    cfg = json.loads((kc.user / ".kerncount_gui.json").read_text())
+    cfg = json.loads((kc.user / ".kerncount_gui.json").read_text(encoding="utf-8"))
     assert cfg["update_failed_start"] == ["0.0.2"]
     time.sleep(2)
     assert kc.version_folders() == ["0.0.1"] and kc.state()["pending"] is None  # not prepared again
@@ -763,7 +763,7 @@ def test_skipped_release_impact_is_combined(kc, tools, tmp_path):
     results (D13), so nothing is prepared without a click."""
     impacts = {"0.0.3": "none", "0.0.2": "may change results", "0.0.1": "none"}
     r3 = make_release(tools, tmp_path / "r3", "0.0.3", impacts)
-    assert json.loads((r3 / "latest.json").read_text())["results_impact"] == "none"
+    assert json.loads((r3 / "latest.json").read_text(encoding="utf-8"))["results_impact"] == "none"
     publish(kc.server_root, r3)
     port = kc.first_start()
     s = kc.wait_for("first check", lambda: kc.check_done(port))
@@ -786,7 +786,7 @@ def test_offline_is_silent(kc, tools):
     assert s["check"]["error"] and "github" in s["check"]["error"].lower()
     assert s["banner"] is None and not s["newer"]
     assert kc.logged("gui", "check-failed")
-    cache = json.loads((kc.home / "update-check.json").read_text())
+    cache = json.loads((kc.home / "update-check.json").read_text(encoding="utf-8"))
     assert cache["error"] and "release" not in cache
     assert kc.version_folders() == ["0.0.1"] and kc.state()["pending"] is None
     assert kc.quit(port) == 0
@@ -846,8 +846,8 @@ def test_garbage_state_json_is_recovered(kc, tools):
     assert kc.state()["current"] == "0.0.1"  # rewritten valid
     assert kc.quit(port) == 0
 
-    (kc.home / "state.json").write_text('{"schema": "kerncount.state/1", "current": "../../etc"}')
-    (kc.home / "state.json.bak").write_text("garbage")
+    (kc.home / "state.json").write_text('{"schema": "kerncount.state/1", "current": "../../etc"}', encoding="utf-8")
+    (kc.home / "state.json.bak").write_text("garbage", encoding="utf-8")
     kc.start()
     port = kc.wait_healthy("0.0.1")
     assert kc.logged("launcher", "state-recovered", "reconstructed")
