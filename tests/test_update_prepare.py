@@ -413,7 +413,7 @@ def _fake_kerncount(prefix: Path, version: str):
              f"kerncount-{version}.dist-info/INSTALLER": "uv\n"}
     rows = []
     for rel, text in files.items():
-        (site / rel).write_text(text, encoding="utf-8")
+        (site / rel).write_bytes(text.encode())  # bytes, as an installer writes them (write_text makes CRLF on Windows)
         rows.append([rel, _record_hash(text.encode()), str(len(text.encode()))])
     rows.append([f"kerncount-{version}.dist-info/RECORD", "", ""])
     buf = io.StringIO()
@@ -438,8 +438,8 @@ def _prefix(tmp_path, link_cache: Path | None = None):
 def _run_finalize(prefix, lock, wheel, *extra):
     return subprocess.run([sys.executable, "-P", "-m", "kerncount.update.finalize", "--prefix", str(prefix),
                            "--lock", str(lock), "--wheel", str(wheel), *extra],
-                          env=dict(os.environ, PYTHONPATH=str(SRC), PYTHONIOENCODING="utf-8"), capture_output=True, text=True,
-                          encoding="utf-8", timeout=600)
+                          env=dict(os.environ, PYTHONPATH=str(SRC), PYTHONIOENCODING="utf-8"), capture_output=True,
+                          text=True, encoding="utf-8", timeout=600)
 
 
 def test_finalize_cli_ok_on_dev_venv_files(tmp_path):
