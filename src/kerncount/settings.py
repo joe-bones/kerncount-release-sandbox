@@ -285,7 +285,12 @@ def _merge(base: dict, over: dict) -> dict:
 
 def load(project_dir: Path) -> dict:
     path = Path(project_dir) / "settings.toml"
-    user = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        user = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except tomllib.TOMLDecodeError as e:
+        # ValueError: shown to the user as is (CLI and GUI). Hand edits most often break on a Windows path.
+        raise ValueError(f"{path} is not valid TOML ({e}). If a folder path is on that line, write it with forward "
+                         f"slashes (C:/Users/...) or in single quotes ('C:\\Users\\...').") from None
     return _merge(DEFAULTS, user)
 
 
