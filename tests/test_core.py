@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -322,7 +323,9 @@ def test_atomic_write_keeps_permissions(tmp_path):
     p.write_text("a = 1\n", encoding="utf-8")
     p.chmod(0o640)
     fileio.atomic_write(p, "a = 2\n")
-    assert p.read_text(encoding="utf-8") == "a = 2\n" and (p.stat().st_mode & 0o777) == 0o640
+    assert p.read_text(encoding="utf-8") == "a = 2\n"
+    if os.name != "nt":  # Windows has no group/other permission bits: chmod only toggles read-only
+        assert (p.stat().st_mode & 0o777) == 0o640
     assert [x.name for x in tmp_path.iterdir()] == ["settings.toml"]  # no temp file left
 
 
@@ -395,8 +398,14 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
     from kerncount import segment
 
     pkg, user = tmp_path / "pkg_models", tmp_path / "home_models"
-    pkg.mkdir()
-    pkg.chmod(0o500)  # installed read-only
+    if os.name == "nt":
+        # Windows ignores a folder's read-only bit (chmod can't deny writes there); a folder that cannot be created
+        # or written - below a file - is unwritable in the same way to segment._writable
+        (tmp_path / "blocker").write_bytes(b"")
+        pkg = tmp_path / "blocker" / "pkg_models"
+    else:
+        pkg.mkdir()
+        pkg.chmod(0o500)  # installed read-only
     monkeypatch.setattr(segment, "MODEL_DIR", pkg)
     monkeypatch.setattr(segment, "USER_MODEL_DIR", user)
     monkeypatch.delenv("KERNCOUNT_MODELS", raising=False)
@@ -427,7 +436,8 @@ def test_stardist_weights_fall_back_to_a_user_cache(tmp_path, monkeypatch):
         segment._stardist_model()  # next time: loaded from the user cache, no download
         assert loaded[-1] == str(user)
     finally:
-        pkg.chmod(0o700)
+        if pkg.is_dir():
+            pkg.chmod(0o700)
 
 
 def test_stardist_weights_prefer_the_launchers_shared_folder(tmp_path, monkeypatch):
